@@ -83,6 +83,19 @@ class PricingTests(TestCase):
         self.assertEqual(self.offers(), [])
         self.assertEqual(self.destination(current).status_code, 410)
 
+    def test_empty_scope_counts_only_current_offers_in_the_same_mode(self):
+        empty = "/api/variants/air13-m4-16-512/offers"
+        self.assertEqual(self.client.get(empty).json()["empty_scope"], "catalog")
+        call_command("seed_demo", verbosity=0)
+        self.assertEqual(self.client.get(empty).json()["empty_scope"], "catalog")
+        self.assertEqual(self.ingest(), "published")
+        self.assertEqual(self.client.get(empty).json()["empty_scope"], "variant")
+        filled = self.client.get("/api/variants/air13-m4-16-256/offers").json()
+        self.assertEqual(len(filled["items"]), 1)
+        self.assertNotIn("empty_scope", filled)
+        Listing.objects.filter(mode=Mode.LIVE).update(observed_at=self.t - timedelta(days=2))
+        self.assertEqual(self.client.get(empty).json()["empty_scope"], "catalog")
+
     def test_ambiguous_new_observation_withdraws_an_old_offer(self):
         self.ingest()
         old, = self.offers()

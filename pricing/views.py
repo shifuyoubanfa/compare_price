@@ -62,7 +62,11 @@ def variant_offers(request, variant_id):
     variant = Variant.objects.filter(mode=settings.PRICE_DATA_MODE, key=variant_id).first()
     if not variant:
         return _error(404, "配置不存在")
-    return _response({"variant": _variant(variant), "items": [_offer(v) for v in fresh_offers(variant)]})
+    body = {"variant": _variant(variant), "items": [_offer(v) for v in fresh_offers(variant)]}
+    if not body["items"]:
+        other_offers = current_listings(variant.mode).exclude(variant=variant).exists()
+        body["empty_scope"] = "variant" if other_offers else "catalog"
+    return _response(body)
 
 
 @require_GET

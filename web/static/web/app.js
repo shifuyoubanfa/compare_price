@@ -188,8 +188,12 @@ function specLine(variant) {
   }), variant.color, variant.details].filter(Boolean).join(" · ");
 }
 
-function quoteContents(offers) {
-  if (!offers.length) return status("这套配置暂时没有可比报价，可以切换配置或稍后重试。", true);
+function quoteContents(offers, emptyScope) {
+  if (!offers.length) {
+    return status(emptyScope === "catalog"
+      ? "已收录机型，目前所有配置都没有已核实的店铺报价。"
+      : "这套配置暂无已核实的店铺报价。");
+  }
   const winner = offers[0];
   const venue = platformNames[winner.platform] || winner.platform;
   const other = offers.slice(1).map((offer, index) => '<button class="alt-line" data-buy="' + (index + 1) + '"><span>'
@@ -240,7 +244,7 @@ async function configPage(args, signal) {
     if (String(result.variant.id) !== String(variant.id)) throw new Error("报价配置不一致");
     setMode(result.mode);
     state.offers = result.items;
-    document.querySelector("#quotePanel").innerHTML = quoteContents(result.items);
+    document.querySelector("#quotePanel").innerHTML = quoteContents(result.items, result.empty_scope);
   } catch (error) {
     if (!signal.aborted) document.querySelector("#quotePanel").innerHTML = status("暂时无法读取该配置的报价。", true);
   }

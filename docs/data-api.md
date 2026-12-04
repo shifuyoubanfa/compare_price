@@ -50,7 +50,7 @@ Apple 中国的出厂配置可以包含 `apple_part_number` 和对应具体配�
 | --- | --- |
 | /api/series?q=MacBook | `{items:[{id,name,color,image,note}],mode}`；查询不命中时 items 为空。|
 | /api/series/air/variants?q=MacBook | `{series,items:[{id,attrs,details,color}],mode}`；返回该系列实际存在且匹配查询的配置。 |
-| /api/variants/air13-m4-16-256/offers | `{variant,items:[{id,shop,platform,price_fen,observed_at,version}],mode}`；按报价升序。空数组即当前无可比报价。 |
+| /api/variants/air13-m4-16-256/offers | `{variant,items:[{id,shop,platform,price_fen,observed_at,version}],mode}`，按报价升序。空数组时额外返回 `empty_scope`，值为 `catalog` 表示当前模式下全站无有效报价，`variant` 表示其他配置有有效报价。 |
 | /api/offers/42/destination?version=3 | `{kind,url,offer,variant,series}`。external 的 url 为校验过的平台商品 HTTPS 地址；demo 的 url 为 null，网页在本地展示示例商品。 |
 
 购买入口校验原报价 ID 和版本。若报价失效、过期、转入复核等，返回 410；当前有效报价已改价或变更店铺、配置、购买入口时返回 409。网页保留原配置，重新获取报价，由用户决定后续购买。

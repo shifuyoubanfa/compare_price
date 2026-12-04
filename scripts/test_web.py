@@ -101,7 +101,7 @@ async def verify_live_contract(browser, base_url):
         if "/destination" in url:
             body = {"kind": "external", "url": target, "offer": offer, "variant": second, "series": series}
         elif "/variants/v1/" in url:
-            body = {"variant": first, "items": []}
+            body = {"variant": first, "items": [], "empty_scope": "variant"}
         elif "/variants/v2/" in url:
             body = {"variant": second, "items": [offer]}
         else:
@@ -114,7 +114,8 @@ async def verify_live_contract(browser, base_url):
     await expect(page.locator(".await")).to_contain_text("选好配置")
     await expect(page.locator(".quote")).to_have_count(0)
     await page.get_by_role("button", name="天蓝色 · 8 核图形处理器").click()
-    await expect(page.locator("#quotePanel")).to_contain_text("没有可比报价")
+    await expect(page.locator("#quotePanel")).to_contain_text("这套配置暂无已核实的店铺报价")
+    await expect(page.locator("#quotePanel button")).to_have_count(0)
     await page.get_by_role("button", name="银色 · 10 核图形处理器").click()
     await expect(page.locator(".quote")).to_contain_text("6,300.50")
     await expect(page.locator(".quote")).to_contain_text("列表展示价")
