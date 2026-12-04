@@ -1,0 +1,36 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d7e9df">
+  <title>同款比价</title>
+  <link rel="stylesheet" href="{% static 'web/app.css' %}">
+  <script defer src="{% static 'web/app.js' %}"></script>
+</head>
+<body data-images="{% static 'web/images/' %}">
+  <a class="skip" href="#main">跳至主要内容</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#home" aria-label="同款比价首页"><i class="brand-glyph" aria-hidden="true"></i>同款比价</a>
+      <span id="mode" class="mode" hidden>演示数据</span>
+    </div>
+  </header>
+  <main id="main" tabindex="-1" aria-label="同款比价">
+    <noscript>请启用 JavaScript 后搜索商品。</noscript>
+  </main>
+  <dialog id="confirmation" aria-labelledby="dialog-title">
+    <form method="dialog">
+      <h2 id="dialog-title">打开店铺商品页？</h2>
+      <p id="dialog-shop" class="dialog-shop"></p>
+      <p id="dialog-spec"></p>
+      <p id="dialog-note"></p>
+      <div class="dialog-actions">
+        <button value="cancel">取消</button>
+        <button id="allow" type="button" class="primary">打开商品页</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

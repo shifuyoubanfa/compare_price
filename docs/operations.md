@@ -38,3 +38,31 @@ python manage.py test
 ```
 
 先以固定测试数据验证来源限制、模型结果解析、歧义处理、幂等与报价变更，再做外部验证。没有 ZHIPU_API_KEY 时，演示网页及离线测试可以运行。遇到 API 认证问题、站点要求登录、空列表或页面结构变动，应检查对应任务报告与证据。跨平台返回的 HTTP 成功状态本身不能证明商品卡、规格或售价有效。
+
+### 可复用的采集命令
+
+只抓列表和证据时无需配置模型密钥。可以使用系统安装的 Chrome：
+
+```sh
+export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+python manage.py collect_prices --capture-only --keyword 'MacBook Air M4 13英寸 16GB 512GB' --limit 10
+```
+
+如需普通登录会话，给命令添加 `--headed --profile-dir var/profiles`。首次在弹出的本机浏览器内完成平台登录，会话按平台分目录保存。每次任务的 `var/runs/<任务号>/manifest.json` 有各平台结果和截图清单；配置密钥后可运行 `python manage.py collect_prices --from-run var/runs/<任务号>`。相同任务内已经成功识别的图片按模型名和图像内容缓存。实采观测使用原始截图时间。任务包含失败会返回非零状态码，已完成的平台结果保留。目录更新默认发两次 search_std（Apple 中国、Apple 支持），再做一次模型整理；`--per-search` 和 `--max-variants` 控制上限。默认只写可检查的候选文件，`--apply` 同时导入可核对原文的候选。目录覆盖程度取决于检索返回的官方资料。
+
+在 SQLite 本机模式直接运行即可。连接 PostgreSQL 需额外执行 `python -m pip install -r requirements-postgres.txt`。可用 `PRICE_VAR_DIR` 指定本地运行目录。切勿将登录会话、环境文件、真实截图或任务报告添加到 Git。
+
+当资料只足够确认一些型号/规格词时，发现任务仍可生成有来源的 `search_keywords`，这些词只作搜索输入。执行下面两条命令可以让 Agent 更新目录并驱动三平台的采集：
+
+```sh
+python manage.py discover_catalog --output var/discovery/catalog.json --apply
+python manage.py collect_prices --keyword-plan var/discovery/catalog.json --limit 10
+```
+
+尚未被收录为标准 SKU 的搜索结果保留观测，进入待复核。不同配置不能因为共用搜索词而合并。
+
+## 本次本机验证
+
+2026 年 12 月 4 日，使用本机 Chromium、无平台会话和关键词「MacBook Air M4 13英寸 16GB 512GB」访问了三个真实站内搜索入口。京东触发平台验证；淘宝桌面页面虽然返回 HTTP 200，实际可见的是登录弹窗；拼多多移动页面要求登录。本次三站真实可发布报价数均为零。报告按实际原因记录；这些状态不能推断手动登录后的结果。智谱实账号未配置，本次 GLM 请求契约和异常处理用受控 API 响应测试。
+
+离线验证覆盖浏览器列表实际截图、图片输入、目录生成、同规格匹配、报价更新、失败恢复、API 和网页跳转。已在 1280×820 与 390×844 两种视口验证演示购买流程。首次启动不会把这些验证数据当成真实店铺报价。

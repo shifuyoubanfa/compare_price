@@ -46,3 +46,17 @@
 3. 在演示数据中将 13 英寸 M4 Air 的 16GB/256GB 配置改为 512GB，核对金额、店铺、购买入口与落点一同更新。
 4. 模拟慢速报价响应、无匹配、空报价和接口报错。先前 SKU 的报价不应显示在新选择上。
 5. 修改或停用一条报价后再确认，看见提示和该配置的新报价。演示来源始终可辨，真实目标与用户点选的报价对应。
+
+## 浏览器回归
+
+启动演示服务后，在安装了 Playwright 和 Chromium 的同一虚拟环境执行：
+
+```sh
+python scripts/test_web.py --url http://127.0.0.1:8000
+```
+
+也可以通过 `--browser-executable` 指定已安装的 Chrome 可执行文件。脚本覆盖桌面和移动尺寸，使用真实演示 API 完成完整购买流程，并通过受控响应模拟网络延迟、变价及同基础规格的细分版本。网页外链的测试目标由本机浏览器测试拦截。
+
+## 图片来源
+
+示例机型沿用确认稿中的 Apple 产品图。Air 来自 [Apple 官方产品图](https://store.storeimages.cdn-apple.com/1/as-images.apple.com/is/refurb-mba13-m4-skyblue-202503?wid=1100&hei=846&fmt=png-alpha)，Pro 来自 [Apple 技术规格产品图](https://cdsassets.apple.com/live/7WUAS350/images/tech-specs/macbook-pro-14-inch-m5-pro-m5-max.png)。图像只用于标识商品系列。

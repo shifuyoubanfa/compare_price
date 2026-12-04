@@ -33,3 +33,5 @@ python manage.py runserver 127.0.0.1:8000
 | [定稿设计](docs/design/approved-flow.png) | 从选系列到购买的视觉参考 |
 
 `config/` 是 Django 配置，`pricing/` 是数据与查询 API，`collection/` 是独立于请求的采集及管理命令，`web/` 是网页模板和静态资源，`data/` 是可复现的项目数据，`tests/` 和应用测试目录保存测试。个人凭据、数据库、浏览器会话、任务日志和截图仅留在被 Git 忽略的本地运行目录。
+
+切换实采前，先配置 `ZHIPU_API_KEY` 并安装采集依赖。只想检查三站在本机是否能显示商品卡时，可直接运行 `collect_prices --capture-only`，无需调用模型。完整命令、会话准备与本次真实访问结果在[运行手册](docs/operations.md)。

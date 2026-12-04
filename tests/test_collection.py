@@ -1,0 +1,184 @@
+import json
+import os
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase, SkipTest, mock
+from urllib.error import HTTPError
+
+from collection.browser import CollectionError, _cards_on_page, _page_signal
+from collection.platforms import parse_listing_url
+from collection.vision import VisionError, extract_card, parse_output
+
+
+def model_fields(**overrides):
+    return dict({
+        "title":"MacBook Air 13 英寸 M4 16GB 512GB 天蓝色", "shop":"示例店", "series":"air",
+        "attrs":{"size":"13 英寸","chip":"M4","memory":"16GB","storage":"512GB"},
+        "price_fen":709900,"price_text":"¥7,099.00","price_kind":"exact","color":"天蓝色",
+        "details":None,"available":None,"ambiguous":False,
+        "evidence_text":"示例店 MacBook Air 13 英寸 M4 16GB 512GB 天蓝色 ¥7,099.00"
+    }, **overrides)
+
+
+class DestinationTests(TestCase):
+    def test_direct_hosts_only_with_product_numbers(self):
+        samples = [
+            ("jd", "https://item.jd.com/102.html?tracking=x", ("102","https://item.jd.com/102.html")),
+            ("jd", "https://item.m.jd.com/product/103.html", ("103","https://item.m.jd.com/product/103.html")),
+            ("taobao", "https://detail.tmall.com/item.htm?id=88&skuId=92&spm=x",
+             ("88","https://detail.tmall.com/item.htm?id=88&skuId=92")),
+            ("pdd", "https://mobile.yangkeduo.com/goods.html?goods_id=12",
+             ("12","https://mobile.yangkeduo.com/goods.html?goods_id=12")),
+        ]
+        for platform,url,expected in samples:
+            with self.subTest(url=url):
+                self.assertEqual(parse_listing_url(platform,url),expected)
+        for url in ["http://item.jd.com/123.html","https://item.jd.com.evil.invalid/123.html",
+                    "https://user@item.jd.com/123.html","https://item.jd.com:443/123.html",
+                    "https://item.jd.com/123.html\\@example.invalid","https://item.jd.com/search/123.html"]:
+            with self.subTest(url=url):
+                self.assertIsNone(parse_listing_url("jd",url))
+        self.assertIsNone(parse_listing_url("jd","https://item.taobao.com/item.htm?id=123"))
+        self.assertIsNone(parse_listing_url("taobao","https://item.taobao.com/item.htm?id=123&id=128"))
+        self.assertIsNone(parse_listing_url("taobao","https://item.taobao.com/item.htm?id=123&skuId=abc"))
+        self.assertIsNone(parse_listing_url("taobao","https://item.taobao.com/item.htm?id=123&skuId=1&sku_id=2"))
+
+
+class VisionTests(TestCase):
+    def test_parse_complete_evidence_and_ignore_untrusted_url(self):
+        result = parse_output('```json\n'+json.dumps(model_fields(url="https://invalid.test"))+'\n```')
+        self.assertEqual(result["price_kind"],"exact")
+        self.assertEqual(result["price_fen"],709900)
+        self.assertNotIn("url",result)
+
+    def test_qualifiers_and_disagreement_override_model_price_label(self):
+        for text,kind in [("¥6,299 起","from"),("6299~7099","from"),("会员专享 ¥7,099","conditional"),
+                          ("券后 7099 元","conditional"),("月供599元","conditional"),
+                          ("¥6,299","unknown"),("全网优惠","unknown")]:
+            with self.subTest(text=text):
+                self.assertEqual(parse_output(json.dumps(model_fields(price_text=text)))["price_kind"],kind)
+
+    def test_unknown_or_conflicting_configuration_never_filled_from_search(self):
+        fields = model_fields(attrs={"size":None,"chip":None,"memory":None,"storage":None},ambiguous=True,
+                              price_text="6299起",price_kind="from")
+        output = parse_output(json.dumps(fields))
+        self.assertIsNone(output["attrs"]["storage"])
+        self.assertTrue(output["ambiguous"])
+        for malformed in ['{}','<html>','[]',json.dumps(model_fields(price_fen=True)),
+                          json.dumps(model_fields(ambiguous="false"))]:
+            with self.assertRaises(VisionError):
+                parse_output(malformed)
+
+    def test_provider_call_is_image_only_and_retries_rate_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"card.png"
+            path.write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+            card=SimpleNamespace(screenshot_path=path,keyword="NEVER_SEND_QUERY",url="https://never-send.invalid")
+            response=mock.MagicMock()
+            response.__enter__.return_value.read.return_value=json.dumps({
+                "choices":[{"finish_reason":"stop","message":{"content":json.dumps(model_fields())}}]
+            }).encode()
+            limited=HTTPError("https://example.invalid",429,"limited",{},None)
+            with mock.patch("collection.vision.urlopen", side_effect=[limited,response]) as http, \
+                 mock.patch("collection.vision.time.sleep") as sleep:
+                self.assertEqual(extract_card(card,api_key="test")["shop"],"示例店")
+            self.assertEqual(http.call_count,2)
+            sleep.assert_called_once()
+            request=http.call_args[0][0]
+            payload=json.loads(request.data)
+            self.assertEqual(payload["model"],"glm-4.6v-flash")
+            self.assertNotIn(card.keyword, str(payload))
+            self.assertNotIn(card.url, str(payload))
+            self.assertIn("data:image/png;base64,",str(payload))
+
+    def test_missing_key(self):
+        with self.assertRaisesRegex(VisionError,"ZHIPU_API_KEY"):
+            extract_card(None,api_key="")
+
+
+class CardCaptureTests(TestCase):
+    """Run the actual Chromium renderer when the optional collector is installed."""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        try:
+            from playwright.sync_api import sync_playwright, Error
+        except ImportError as exc:
+            raise SkipTest("optional collector dependency unavailable") from exc
+        cls.engine=sync_playwright().start()
+        options={"headless":True}
+        if os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"):
+            options["executable_path"]=os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"]
+        try:
+            cls.browser=cls.engine.chromium.launch(**options)
+        except Error as exc:
+            cls.engine.stop()
+            if "Executable doesn't exist" in str(exc):
+                raise SkipTest("install Chromium to run capture tests") from exc
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.engine.stop()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.page=self.browser.new_page()
+        self.addCleanup(self.page.close)
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder=Path(self.tmp.name)
+
+    def test_three_rendered_marketplace_lists_rank_own_links_without_navigation(self):
+        samples=[
+            ("jd","gl-item","https://item.jd.com/{}.html"),
+            ("taobao","doubleCardWrapper--abc","https://item.taobao.com/item.htm?id={}"),
+            ("pdd","goodsItem","https://mobile.yangkeduo.com/goods.html?goods_id={}"),
+        ]
+        for platform,cls,pattern in samples:
+            with self.subTest(platform=platform):
+                fragment="".join(f'<li class="{cls}"><a href="{pattern.format(i)}">MacBook Air {i} 元</a></li>' for i in range(11,15))
+                self.page.set_content('<style>li {height:120px;background:#ccc} a{display:block;width:100%;height:60px}</style>'+fragment)
+                cards=_cards_on_page(self.page,platform,"target",2,self.folder,wait_seconds=1)
+                self.assertEqual([(x.rank,x.listing_id) for x in cards],[(1,"11"),(2,"12")])
+                for card in cards:
+                    self.assertEqual(card.url,pattern.format(card.listing_id))
+                    self.assertEqual(card.screenshot_path.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+                    self.assertIsNotNone(card.observed_at.tzinfo)
+                self.assertEqual(self.page.url,"about:blank")
+
+    def test_card_without_unique_link_remains_reviewable(self):
+        self.page.set_content('<li class="gl-item" style="height:90px">混合商品 '
+                              '<a href="https://item.jd.com/1.html">买商品一</a>'
+                              '<a href="https://item.jd.com/2.html">买商品二</a></li>')
+        card=_cards_on_page(self.page,"jd","kw",1,self.folder)[0]
+        self.assertEqual((card.listing_id,card.url),("",""))
+
+    def test_empty_login_and_verification_have_different_outcomes(self):
+        for text,code in [("未找到相关商品","no_results"),("登录后查看搜索结果","login_required"),
+                          ("请完成安全验证","verification_required"),("加载失败","unrecognized_layout")]:
+            with self.subTest(code=code):
+                self.page.set_content('<p>'+text+'</p>')
+                with self.assertRaises(CollectionError) as caught:
+                    _cards_on_page(self.page,"taobao","q",1,self.folder,wait_seconds=0)
+                self.assertEqual(caught.exception.code,code)
+
+
+    def test_login_iframe_obscures_list_but_hidden_frame_is_not_a_gate(self):
+        self.page.route("https://login.taobao.com/**", lambda route: route.fulfill(
+            status=200, content_type="text/html", body="<p>扫码登录</p>"))
+        self.page.set_content('<p>淘宝，亲请登录</p><iframe src="https://login.taobao.com/member/login.jhtml" '
+                              'style="position:fixed;top:130px;left:100px;width:420px;height:350px"></iframe>')
+        self.assertEqual(_page_signal(self.page), "login_required")
+        self.page.locator("iframe").evaluate('el=>el.style.visibility="hidden"')
+        self.assertIsNone(_page_signal(self.page))
+
+    def test_interactive_session_can_wait_for_operator_to_clear_gate(self):
+        self.page.set_content('<li class="gl-item" style="height:80px"><a '
+                              'href="https://item.jd.com/20.html">MacBook Air 6999 元</a></li>')
+        with mock.patch("collection.browser._page_signal", side_effect=["verification_required", None]), \
+             mock.patch("collection.browser.sys.stderr"):
+            card = _cards_on_page(self.page, "jd", "sample", 1, self.folder, interactive=True)[0]
+        self.assertEqual(card.listing_id, "20")

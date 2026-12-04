@@ -1,0 +1,61 @@
+import os
+from pathlib import Path
+
+from django.core.management.base import BaseCommand, CommandError
+
+from collection.artifacts import read_json
+from collection.pipeline import capture_batch, process_batch
+from collection.platforms import PLATFORMS
+from collection.vision import VisionError
+from pricing.services import catalog_keywords
+
+
+class Command(BaseCommand):
+    help = "按站内搜索前 N 张列表卡截图，视觉提取并保存实采观测。"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--platform", choices=list(PLATFORMS), action="append", help="可重复，默认三个平台")
+        parser.add_argument("--keyword", action="append", help="可重复，默认来自 live 标准目录")
+        parser.add_argument("--keyword-plan", type=Path, help="读取 discover_catalog 生成文件中的 search_keywords")
+        parser.add_argument("--limit", type=int, default=10)
+        parser.add_argument("--headed", action="store_true", help="可视浏览器")
+        parser.add_argument("--profile-dir", type=Path, help="各平台独立的本机浏览器会话根目录")
+        parser.add_argument("--capture-only", action="store_true", help="仅取证，无需模型密钥")
+        parser.add_argument("--from-run", type=Path, help="复用已有任务目录的截图与成功提取，无须重新访问店铺")
+
+    def handle(self, *args, **o):
+        key = os.environ.get("ZHIPU_API_KEY", "").strip()
+        if not o["capture_only"] and not key:
+            raise CommandError("识别需要 ZHIPU_API_KEY；仅测试浏览器可加 --capture-only")
+        if not 1 <= o["limit"] <= 100:
+            raise CommandError("--limit 应为 1 到 100")
+        run = o["from_run"]
+        if run and (o["keyword_plan"] or o["keyword"] or o["platform"] or o["capture_only"] or o["headed"] or o["profile_dir"]):
+            raise CommandError("--from-run 读取已采集任务，不与搜索或截图选项一起使用")
+        if not run:
+            if o["keyword_plan"]:
+                if o["keyword"]:
+                    raise CommandError("--keyword-plan 和 --keyword 请选择一种")
+                try:
+                    words = read_json(o["keyword_plan"])["search_keywords"]
+                    if not isinstance(words, list) or not all(isinstance(w, str) for w in words):
+                        raise ValueError
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    raise CommandError("关键词计划需要有效的 search_keywords 字符串数组") from exc
+            else:
+                words = o["keyword"] if o["keyword"] is not None else catalog_keywords()
+            words = list(dict.fromkeys(w.strip() for w in words if w.strip()))
+            if not words or any(len(w) > 300 for w in words):
+                raise CommandError("请先导入 live 标准目录，或用 --keyword 提供 1–300 字的关键词")
+            platforms = list(dict.fromkeys(o["platform"] or PLATFORMS.keys()))
+            run = capture_batch(platforms, words, o["limit"], profile_dir=o["profile_dir"],
+                                headed=o["headed"], progress=self.stdout.write)
+        self.stdout.write(f"任务目录：{run}")
+        try:
+            tasks = read_json(run / "manifest.json")["tasks"]
+            report = {} if o["capture_only"] else process_batch(run, key, progress=self.stdout.write)
+        except (VisionError, OSError, ValueError, KeyError) as exc:
+            raise CommandError(f"处理任务失败：{exc}") from exc
+        failed = sum(t["status"] not in {"ok", "no_results"} for t in tasks)
+        if failed or report.get("errors"):
+            raise CommandError(f"部分任务未成功（搜索 {failed}，识别 {len(report.get('errors', []))}），已完成的结果已保留。")

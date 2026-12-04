@@ -21,7 +21,7 @@
 - `collection.browser.capture_search(platform, keyword, *, limit, evidence_dir, profile_dir=None, headed=False)` 同步返回 `CapturedCard` 列表。字段为 platform、keyword、rank、listing_id、url、screenshot_path 和 observed_at。数量少于上限时只返回实际取得的卡片。
 - `collection.vision.extract_card(card, *, api_key, model='glm-4.6v-flash')` 返回数据字典。键固定为 shop、title、series、attrs、color、details、price_fen、price_text、price_kind、ambiguous、available、evidence_text；attrs 内含 size、chip、memory、storage。
 - 调度器提供密钥（环境变量 `ZHIPU_API_KEY`，以项目运行手册为准），通过标准 HTTPS 客户端调用智谱。网络暂时不可用、限流及服务端错误可有限重试。API 鉴权失败、无法解码的 JSON 和结构错误报告给调度器。日志只写错误类别和必要上下文。
-- 调用方可以传入自己准备的独立 Playwright 浏览器用户目录。不同平台和操作员使用独立目录，并避免同时写入同一用户目录。普通登录操作可使用可视浏览器。登录态和截图保存在本地运行目录，不进入版本控制。
+- 调用方可以传入自己准备的独立 Playwright 浏览器用户目录。采集器会在该目录下按 jd、taobao、pdd 分开保存。不同平台和操作员使用独立目录，并避免同时写入同一用户目录。使用有界面浏览器和用户目录时，识别到普通登录或平台验证时会等待本人在该窗口操作（最多 90 秒）；采集程序仅观察页面是否恢复结果列表，超时按原故障记录。若要使用本机已安装的 Chromium/Chrome，可将环境变量 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 设为其可执行文件绝对路径。登录态和截图保存在本地运行目录，不进入版本控制。
 
 ## 故障与维护
 
@@ -32,3 +32,7 @@
 离线测试分别覆盖三站商品链接、卡片边界及排名、字段校验、条件价和多规格候选、临时 API 故障。可用本地 Chromium 运行受控 HTML 列表，检查每张 PNG 对应自己的卡片以及没有访问商品详情页。上线前用同一机型的 256GB 与 512GB 关键词各采三个平台，人工复核去重后的可确认记录数、错误定价/误配数和入口可用性。没有真实 API 密钥或平台登录态时，离线样例不能证明当次真实平台与模型的端到端结果。
 
 参考资料：[智谱模型及输入能力](https://docs.bigmodel.cn/cn/guide/models/free/glm-4.6v-flash) · [Playwright 元素截图](https://playwright.dev/python/docs/screenshots)
+
+### 本地回归
+
+安装采集依赖及 Chromium 后运行 `python -m unittest tests.test_collection -v`。这些测试在本地控件中渲染三种站点格式，逐卡检查真实浏览器截图、商品链接和排名，并确认浏览器仍留在列表；模型输出与暂时限流使用受控响应覆盖。若浏览器回归显示 skipped，请先安装配套 Chromium，或指定本机浏览器后重跑。

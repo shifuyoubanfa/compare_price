@@ -1,0 +1,528 @@
+{
+  "description": "演示报价仅供体验。",
+  "sources": [
+    "https://support.apple.com/zh-cn/122209",
+    "https://support.apple.com/zh-cn/122210",
+    "https://support.apple.com/zh-cn/126320",
+    "https://support.apple.com/zh-cn/126321",
+    "https://support.apple.com/zh-cn/125405",
+    "https://support.apple.com/zh-cn/126318",
+    "https://support.apple.com/zh-cn/126319"
+  ],
+  "series": [
+    {
+      "id": "air",
+      "name": "MacBook Air",
+      "note": "13 或 15 英寸",
+      "color": "天蓝色",
+      "image": "air",
+      "variants": [
+        {
+          "id": "air13-m4-16-256",
+          "attrs": {
+            "size": "13 英寸",
+            "chip": "M4",
+            "memory": "16GB",
+            "storage": "256GB"
+          },
+          "details": "10 核中央处理器 · 8 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air13-m4-16-256-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 629900
+            },
+            {
+              "id": "demo-jd-air13-m4-16-256-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 659900
+            },
+            {
+              "id": "demo-jd-air13-m4-16-256-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 679900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 13英寸 M4 16GB 256GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air13-m4-16-512",
+          "attrs": {
+            "size": "13 英寸",
+            "chip": "M4",
+            "memory": "16GB",
+            "storage": "512GB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air13-m4-16-512-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 709900
+            },
+            {
+              "id": "demo-jd-air13-m4-16-512-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 739900
+            },
+            {
+              "id": "demo-jd-air13-m4-16-512-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 759900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 13英寸 M4 16GB 512GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air13-m4-24-512",
+          "attrs": {
+            "size": "13 英寸",
+            "chip": "M4",
+            "memory": "24GB",
+            "storage": "512GB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air13-m4-24-512-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 809900
+            },
+            {
+              "id": "demo-jd-air13-m4-24-512-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 819900
+            },
+            {
+              "id": "demo-jd-air13-m4-24-512-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 839900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 13英寸 M4 24GB 512GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air13-m5-16-512",
+          "attrs": {
+            "size": "13 英寸",
+            "chip": "M5",
+            "memory": "16GB",
+            "storage": "512GB"
+          },
+          "details": "10 核中央处理器 · 8 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air13-m5-16-512-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 799900
+            },
+            {
+              "id": "demo-jd-air13-m5-16-512-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 809900
+            },
+            {
+              "id": "demo-jd-air13-m5-16-512-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 819900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 13英寸 M5 16GB 512GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air13-m5-24-1t",
+          "attrs": {
+            "size": "13 英寸",
+            "chip": "M5",
+            "memory": "24GB",
+            "storage": "1TB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air13-m5-24-1t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1079900
+            },
+            {
+              "id": "demo-jd-air13-m5-24-1t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1099900
+            },
+            {
+              "id": "demo-jd-air13-m5-24-1t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1109900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 13英寸 M5 24GB 1TB 天蓝色"
+          ]
+        },
+        {
+          "id": "air15-m4-16-256",
+          "attrs": {
+            "size": "15 英寸",
+            "chip": "M4",
+            "memory": "16GB",
+            "storage": "256GB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air15-m4-16-256-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 759900
+            },
+            {
+              "id": "demo-jd-air15-m4-16-256-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 779900
+            },
+            {
+              "id": "demo-jd-air15-m4-16-256-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 789900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 15英寸 M4 16GB 256GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air15-m4-24-512",
+          "attrs": {
+            "size": "15 英寸",
+            "chip": "M4",
+            "memory": "24GB",
+            "storage": "512GB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air15-m4-24-512-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 959900
+            },
+            {
+              "id": "demo-jd-air15-m4-24-512-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 979900
+            },
+            {
+              "id": "demo-jd-air15-m4-24-512-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 989900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 15英寸 M4 24GB 512GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air15-m5-16-512",
+          "attrs": {
+            "size": "15 英寸",
+            "chip": "M5",
+            "memory": "16GB",
+            "storage": "512GB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air15-m5-16-512-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 959900
+            },
+            {
+              "id": "demo-jd-air15-m5-16-512-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 969900
+            },
+            {
+              "id": "demo-jd-air15-m5-16-512-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 979900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 15英寸 M5 16GB 512GB 天蓝色"
+          ]
+        },
+        {
+          "id": "air15-m5-24-1t",
+          "attrs": {
+            "size": "15 英寸",
+            "chip": "M5",
+            "memory": "24GB",
+            "storage": "1TB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-air15-m5-24-1t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1229900
+            },
+            {
+              "id": "demo-jd-air15-m5-24-1t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1249900
+            },
+            {
+              "id": "demo-jd-air15-m5-24-1t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1259900
+            }
+          ],
+          "color": "天蓝色",
+          "keywords": [
+            "MacBook Air 15英寸 M5 24GB 1TB 天蓝色"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pro",
+      "name": "MacBook Pro",
+      "note": "14 或 16 英寸",
+      "color": "银色",
+      "image": "pro",
+      "variants": [
+        {
+          "id": "pro14-m5-16-512",
+          "attrs": {
+            "size": "14 英寸",
+            "chip": "M5",
+            "memory": "16GB",
+            "storage": "512GB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro14-m5-16-512-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1129900
+            },
+            {
+              "id": "demo-jd-pro14-m5-16-512-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1149900
+            },
+            {
+              "id": "demo-jd-pro14-m5-16-512-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1159900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 14英寸 M5 16GB 512GB 银色"
+          ]
+        },
+        {
+          "id": "pro14-m5-16-1t",
+          "attrs": {
+            "size": "14 英寸",
+            "chip": "M5",
+            "memory": "16GB",
+            "storage": "1TB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro14-m5-16-1t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1229900
+            },
+            {
+              "id": "demo-jd-pro14-m5-16-1t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1249900
+            },
+            {
+              "id": "demo-jd-pro14-m5-16-1t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1259900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 14英寸 M5 16GB 1TB 银色"
+          ]
+        },
+        {
+          "id": "pro14-m5-24-1t",
+          "attrs": {
+            "size": "14 英寸",
+            "chip": "M5",
+            "memory": "24GB",
+            "storage": "1TB"
+          },
+          "details": "10 核中央处理器 · 10 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro14-m5-24-1t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1349900
+            },
+            {
+              "id": "demo-jd-pro14-m5-24-1t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1359900
+            },
+            {
+              "id": "demo-jd-pro14-m5-24-1t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1379900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 14英寸 M5 24GB 1TB 银色"
+          ]
+        },
+        {
+          "id": "pro14-m5pro-24-1t",
+          "attrs": {
+            "size": "14 英寸",
+            "chip": "M5 Pro",
+            "memory": "24GB",
+            "storage": "1TB"
+          },
+          "details": "15 核中央处理器 · 16 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro14-m5pro-24-1t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1589900
+            },
+            {
+              "id": "demo-jd-pro14-m5pro-24-1t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1609900
+            },
+            {
+              "id": "demo-jd-pro14-m5pro-24-1t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1629900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 14英寸 M5 Pro 24GB 1TB 银色"
+          ]
+        },
+        {
+          "id": "pro14-m5pro-48-2t",
+          "attrs": {
+            "size": "14 英寸",
+            "chip": "M5 Pro",
+            "memory": "48GB",
+            "storage": "2TB"
+          },
+          "details": "18 核中央处理器 · 20 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro14-m5pro-48-2t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 2119900
+            },
+            {
+              "id": "demo-jd-pro14-m5pro-48-2t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 2149900
+            },
+            {
+              "id": "demo-jd-pro14-m5pro-48-2t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 2169900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 14英寸 M5 Pro 48GB 2TB 银色"
+          ]
+        },
+        {
+          "id": "pro16-m5pro-24-1t",
+          "attrs": {
+            "size": "16 英寸",
+            "chip": "M5 Pro",
+            "memory": "24GB",
+            "storage": "1TB"
+          },
+          "details": "18 核中央处理器 · 20 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro16-m5pro-24-1t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 1939900
+            },
+            {
+              "id": "demo-jd-pro16-m5pro-24-1t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 1959900
+            },
+            {
+              "id": "demo-jd-pro16-m5pro-24-1t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 1969900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 16英寸 M5 Pro 24GB 1TB 银色"
+          ]
+        },
+        {
+          "id": "pro16-m5pro-48-2t",
+          "attrs": {
+            "size": "16 英寸",
+            "chip": "M5 Pro",
+            "memory": "48GB",
+            "storage": "2TB"
+          },
+          "details": "18 核中央处理器 · 20 核图形处理器",
+          "offers": [
+            {
+              "id": "demo-jd-pro16-m5pro-48-2t-2",
+              "shop": "京东五星电器旗舰店",
+              "price_fen": 2479900
+            },
+            {
+              "id": "demo-jd-pro16-m5pro-48-2t-1",
+              "shop": "Apple 产品京东自营旗舰店",
+              "price_fen": 2499900
+            },
+            {
+              "id": "demo-jd-pro16-m5pro-48-2t-3",
+              "shop": "京东电脑数码旗舰店",
+              "price_fen": 2519900
+            }
+          ],
+          "color": "银色",
+          "keywords": [
+            "MacBook Pro 16英寸 M5 Pro 48GB 2TB 银色"
+          ]
+        }
+      ]
+    }
+  ]
+}
