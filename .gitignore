@@ -1,0 +1,20 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.DS_Store
+.env
+.env.*
+!.env.example
+var/
+db.sqlite3*
+staticfiles/
+node_modules/
+playwright-report/
+test-results/
+# Local exploratory and superseded artwork. The approved reference is in docs/design.
+/设计稿/
