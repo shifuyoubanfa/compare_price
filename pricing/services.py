@@ -240,4 +240,7 @@ def ingest_observation(record, *, observed_at, evidence_path, run_id):
         observation.status = "published" if fields["active"] else "review"
         observation.reason = reason
     observation.save(update_fields=["listing", "status", "reason"])
+    if observation.status != "superseded":
+        from .recognized import sync_recognized_offer
+        sync_recognized_offer(listing)
     return observation.status

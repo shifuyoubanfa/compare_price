@@ -97,3 +97,19 @@ class Observation(models.Model):
     record = models.JSONField()
     status = models.CharField(max_length=20)
     reason = models.CharField(max_length=255, blank=True)
+
+
+class RecognizedOffer(models.Model):
+    listing = models.OneToOneField(Listing, on_delete=models.CASCADE, related_name="recognized_offer")
+    observation = models.OneToOneField(Observation, on_delete=models.CASCADE, related_name="recognized_offer")
+    series = models.ForeignKey(Series, on_delete=models.PROTECT, related_name="recognized_offers")
+    variant = models.ForeignKey(Variant, null=True, blank=True, on_delete=models.PROTECT)
+    price_fen = models.PositiveBigIntegerField()
+    price_kind = models.CharField(max_length=16)
+    price_text = models.CharField(max_length=500)
+    conditions = models.JSONField(default=list)
+    title = models.CharField(max_length=500)
+    shop = models.CharField(max_length=200, blank=True)
+    attrs = models.JSONField(default=dict)
+    color = models.CharField(max_length=40, blank=True)
+    ambiguous = models.BooleanField()

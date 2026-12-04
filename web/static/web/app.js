@@ -13,6 +13,7 @@ const state = {
   configuration: null,
   variant: null,
   offers: [],
+  recognizedOffers: [],
   purchase: null,
   notice: "",
   mode: "",
@@ -133,7 +134,9 @@ async function seriesPage(args, signal) {
   }
   const cards = payload.items.map(series => anchor("config", {q: query, series: series.id},
     '<div class="card-heading"><h2>' + html(series.name) + '</h2><i class="chevron" aria-hidden="true"></i></div>'
-    + '<p>' + html(series.note) + "</p>" + image(series), "series-card"));
+    + (series.note ? '<p>' + html(series.note) + '</p>' : "")
+    + (series.recognized_count > 0 ? '<p class="series-count">' + html(series.recognized_count) + ' 条识别报价</p>' : "")
+    + image(series), "series-card"));
   main.innerHTML = header + '<div class="series-grid">' + cards.join("") + "</div>";
 }
 
@@ -188,12 +191,8 @@ function specLine(variant) {
   }), variant.color, variant.details].filter(Boolean).join(" · ");
 }
 
-function quoteContents(offers, emptyScope) {
-  if (!offers.length) {
-    return status(emptyScope === "catalog"
-      ? "已收录机型，目前所有配置都没有已核实的店铺报价。"
-      : "这套配置暂无已核实的店铺报价。");
-  }
+function quoteContents(offers) {
+  if (!offers.length) return "";
   const winner = offers[0];
   const venue = platformNames[winner.platform] || winner.platform;
   const other = offers.slice(1).map((offer, index) => '<button class="alt-line" data-buy="' + (index + 1) + '"><span>'
@@ -204,6 +203,33 @@ function quoteContents(offers, emptyScope) {
     + '<button class="primary" data-buy="0">去' + html(venue) + '购买</button><p class="observed">'
     + (state.mode === "demo" ? "演示报价" : "列表展示价") + (winner.observed_at ? " · " + html(observedAt(winner.observed_at)) : "")
     + "</p></div>" + (other ? '<details><summary>查看其他 ' + (offers.length - 1) + ' 家报价</summary>' + other + "</details>" : "");
+}
+
+function recognizedPriceLabel(offer) {
+  const labels = [...(offer.conditions || [])];
+  if (offer.price_kind === "from") labels.unshift("起售价");
+  if (labels.length) return [...new Set(labels)].join(" · ");
+  return {exact: "列表标价", conditional: "优惠条件价", unknown: "价格条件待核对"}[offer.price_kind] || "识别价";
+}
+
+function recognizedQuotes(offers, filterApplied) {
+  if (!offers.length) return "";
+  const rows = offers.map((offer, index) => {
+    const platform = offer.platform_name || platformNames[offer.platform];
+    const seller = [platform, offer.shop].filter(Boolean).join(" · ");
+    return '<button type="button" class="recognized-row" data-recognized-buy="' + index + '">'
+      + '<span class="recognized-seller">' + html(seller) + '</span>'
+      + '<span class="recognized-title">' + html(offer.title) + '</span>'
+      + '<span class="recognized-bottom"><span><strong>¥' + formattedAmount(offer.price_fen) + '</strong>'
+      + ' <small>' + html(recognizedPriceLabel(offer)) + '</small></span>'
+      + '<span class="recognized-go">查看商品 ›</span></span></button>';
+  });
+  return '<section class="recognized-quotes" aria-label="识别报价"><div class="quote-top"><b>识别报价</b><span>'
+    + offers.length + ' 条商品</span></div><p class="recognized-note">'
+    + (filterApplied ? "同系列商品，具体配置请到店铺核对。" : "以下是该系列的商品卡价格。选择配置可缩小范围。")
+    + '</p>' + rows.slice(0, 3).join("")
+    + (rows.length > 3 ? '<details><summary>查看其余 ' + (rows.length - 3) + ' 条报价</summary>'
+      + rows.slice(3).join("") + '</details>' : "") + '</section>';
 }
 
 async function configPage(args, signal) {
@@ -223,6 +249,9 @@ async function configPage(args, signal) {
   }
   const {rows, alternatives, variant} = configuration(data.items, args);
   state.variant = variant;
+  const selected = rows.filter(row => row.selected && args[row.key]);
+  state.recognizedOffers = (data.recognized_items || []).filter(offer => selected.every(row =>
+    !offer.attrs?.[row.key] || offer.attrs[row.key] === row.selected));
   const colors = [...new Set(data.items.map(item => item.color).filter(Boolean))];
   const color = variant?.color || (colors.length === 1 ? colors[0] : "");
   main.innerHTML = parent + '<header class="model-strip"><div><h1>' + html(data.series.name) + "</h1>"
@@ -231,7 +260,9 @@ async function configPage(args, signal) {
     + extraVariants(alternatives, variant) + "</section>" + (variant?.details ? '<p class="spec-detail">'
       + html(variant.details) + "</p>" : "") + '</div><section aria-label="店铺报价" aria-live="polite">'
     + (state.notice ? '<p class="alert">' + html(state.notice) + "</p>" : "") + '<div id="quotePanel">'
-    + (variant ? status("正在读取同款报价…") : '<p class="await">选好配置后，自动显示同款最低价。</p>') + "</div></section></div>";
+    + (variant ? status("正在读取同款报价…")
+      : recognizedQuotes(state.recognizedOffers, selected.length > 0) || '<p class="await">选好配置后，自动显示同款最低价。</p>')
+    + "</div></section></div>";
   if (!variant) return;
   try {
     const result = await api("variants/" + encodeURIComponent(variant.id) + "/offers", signal);
@@ -244,7 +275,22 @@ async function configPage(args, signal) {
     if (String(result.variant.id) !== String(variant.id)) throw new Error("报价配置不一致");
     setMode(result.mode);
     state.offers = result.items;
-    document.querySelector("#quotePanel").innerHTML = quoteContents(result.items, result.empty_scope);
+    state.recognizedOffers = result.recognized_items || [];
+    let content = quoteContents(state.offers) + recognizedQuotes(state.recognizedOffers, true);
+    if (!content) {
+      content = status(result.empty_scope === "catalog"
+        ? "已收录机型，目前所有配置都没有可展示的店铺报价。" : "这套配置暂无已核实的店铺报价。");
+      if (data.recognized_items?.length) {
+        content += anchor("config", {series: args.series}, "查看该系列的识别报价", "text-action");
+      } else if (result.suggested_series) {
+        const suggestion = result.suggested_series;
+        content += anchor("config", {series: suggestion.id},
+          "查看 " + html(suggestion.name) + " 的 " + html(suggestion.recognized_count) + " 条识别报价", "text-action");
+      } else if (result.empty_scope === "variant") {
+        content += anchor("series", {q: "MacBook"}, "查看其他系列", "text-action");
+      }
+    }
+    document.querySelector("#quotePanel").innerHTML = content;
   } catch (error) {
     if (!signal.aborted) document.querySelector("#quotePanel").innerHTML = status("暂时无法读取该配置的报价。", true);
   }
@@ -285,6 +331,7 @@ async function renderRoute() {
   const request = new AbortController();
   state.request = request;
   state.offers = [];
+  state.recognizedOffers = [];
   state.variant = null;
   const {page, args} = readRoute();
   if (page !== "config") state.notice = "";
@@ -323,14 +370,18 @@ function selectDimension(button) {
 }
 
 function openPurchase(button) {
-  const offer = state.offers[Number(button.dataset.buy)];
-  if (!offer || !state.variant) return;
-  state.purchase = {offer, variantId: state.variant.id, origin: button};
-  document.querySelector("#dialog-shop").textContent = offer.shop + " · ¥" + formattedAmount(offer.price_fen);
-  document.querySelector("#dialog-spec").textContent = state.configuration.series.name + " · " + specLine(state.variant);
-  document.querySelector("#dialog-note").textContent = state.mode === "demo"
-    ? "本次为演示报价，将打开本站的示例商品页。"
-    : "商家商品页可能恢复默认规格，请核对配置和实际售价。";
+  const recognized = button.dataset.recognizedBuy !== undefined;
+  const offer = recognized ? state.recognizedOffers[Number(button.dataset.recognizedBuy)] : state.offers[Number(button.dataset.buy)];
+  if (!offer || (!recognized && !state.variant)) return;
+  state.purchase = {offer, recognized, variantId: state.variant?.id, seriesId: state.configuration.series.id, origin: button};
+  const seller = offer.shop || offer.platform_name || platformNames[offer.platform];
+  document.querySelector("#dialog-shop").textContent = seller + " · ¥" + formattedAmount(offer.price_fen)
+    + (recognized ? " · " + recognizedPriceLabel(offer) : "");
+  document.querySelector("#dialog-spec").textContent = recognized ? offer.title : state.configuration.series.name + " · " + specLine(state.variant);
+  let note = "商家商品页可能恢复默认规格，请核对配置和实际售价。";
+  if (recognized) note = "将打开这条报价对应的商品页，可在那里核对规格、优惠和当前价格。";
+  if (state.mode === "demo") note = "本次为演示报价，将打开本站的示例商品页。";
+  document.querySelector("#dialog-note").textContent = note;
   document.querySelector("#allow").disabled = false;
   dialog.showModal();
 }
@@ -338,14 +389,16 @@ function openPurchase(button) {
 async function confirmPurchase() {
   const current = state.purchase;
   if (!current || !dialog.open) return;
-  const {offer, variantId} = current;
+  const {offer, recognized, variantId, seriesId} = current;
   document.querySelector("#allow").disabled = true;
   const request = new AbortController();
   state.destinationRequest = request;
   try {
-    const dest = await api("offers/" + encodeURIComponent(offer.id) + "/destination?version=" + encodeURIComponent(offer.version), request.signal);
+    const resource = recognized ? "recognized-offers/" : "offers/";
+    const dest = await api(resource + encodeURIComponent(offer.id) + "/destination?version=" + encodeURIComponent(offer.version), request.signal);
     if (request.signal.aborted || !dialog.open || current !== state.purchase) return;
-    if (String(dest.variant.id) !== String(variantId) || String(dest.offer.id) !== String(offer.id)
+    const sameProduct = recognized ? dest.series.id === seriesId : String(dest.variant.id) === String(variantId);
+    if (!sameProduct || String(dest.offer.id) !== String(offer.id)
       || String(dest.offer.version) !== String(offer.version) || dest.offer.price_fen !== offer.price_fen
       || dest.offer.shop !== offer.shop || dest.offer.platform !== offer.platform) throw new Error("购买目标已变更");
     if (dest.kind === "demo" && state.mode === "demo") {
@@ -362,6 +415,7 @@ async function confirmPurchase() {
     if (request.signal.aborted) return;
     state.notice = [409, 410].includes(error.status)
       ? "这条报价已变更或失效。请按最新报价重新选择店铺。" : "这次未能打开商品页。请核对最新报价后重试。";
+    state.configuration = null;
     dialog.close();
     renderRoute();
   }
@@ -390,7 +444,7 @@ document.addEventListener("click", event => {
       navigate(page, Object.fromEntries(new URLSearchParams(query)));
     }
   } else if (control.dataset.dimension) selectDimension(control);
-  else if (control.dataset.buy !== undefined) openPurchase(control);
+  else if (control.dataset.buy !== undefined || control.dataset.recognizedBuy !== undefined) openPurchase(control);
   else if (control.id === "allow") confirmPurchase();
   else if (control.dataset.action === "retry") renderRoute();
 });
@@ -401,5 +455,10 @@ dialog.addEventListener("close", () => {
   state.purchase = null;
 });
 window.addEventListener("hashchange", renderRoute);
-window.addEventListener("pageshow", event => { if (event.persisted) renderRoute(); });
+window.addEventListener("pageshow", event => {
+  if (event.persisted) {
+    state.configuration = null;
+    renderRoute();
+  }
+});
 renderRoute();

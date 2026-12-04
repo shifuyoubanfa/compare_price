@@ -11,6 +11,8 @@
 | Listing | 数据环境、平台、外部商品标识及链接中明确的销售规格标识唯一 | 最近一次卡片状态。可比时持有标准配置、店铺、金额、观测时间和网页入口。跨关键词复用同一条入口。普通链接没有规格标识时采用空值；带不同明确规格标识的入口可以独立发布。 |
 | Observation | 幂等键唯一；附采集批次、原始记录、证据位置、时间与判定 | 每次截取到的事实，供复查未匹配项、迟到数据和价格变化。 |
 
+`RecognizedOffer` 保存某个实采商品最新观察中的标题、系列、价格、优惠条件和可识别的配置。它通过 Listing 和 Observation 回溯原商品链接与截图。页面按商品展示识别报价，和完全核实的报价重合时只展示一次。
+
 Series 与 Variant 的演示和实采命名空间完全独立。网页读取 PRICE_DATA_MODE 对应的环境。采集始终写入 live；写入方不能通过传参制造演示报价。演示价格不随时间过期，种子命令可以安全重复执行；实采报价在 OFFER_TTL_HOURS 窗口内可公开。
 
 ## 目录导入
@@ -38,7 +40,7 @@ Apple 中国的出厂配置可以包含 `apple_part_number` 和对应具体配�
 | price_fen / price_text / price_kind | 整数分、价格标签原文、exact/from/conditional/unknown。保留价格旁的“起”“券后”等限定词。 |
 | ambiguous / available | 多配置混标、主商品身份不清等记为 ambiguous；可售状态 true / false / null。明确无货时撤销当前报价。 |
 
-只有依据卡片可确定单个目录配置、店铺和明确单件价格，且金额可由原价格标签核对时，记录才可公开。条件价、区间价、多选项、缺关键字段、与目录冲突、异常或越界链接均进入 review。目录之外的属性组合不得按最相近的配置补全。一次更晚的含糊卡片使同一商品的旧价格退出比价；迟到旧任务保留历史，不覆盖更新的状态。采集失败且没有取得卡片时，现有值按自身 TTL 到期。价格和目标变化时，报价版本递增。
+只有依据卡片可确定单个目录配置、店铺和明确单件价格，且金额可由原价格标签核对时，记录才进入同配置最低价比较。条件价、区间价、多选项、缺关键字段、与目录冲突、异常或越界链接均进入 review。系列、展示价与商品入口有原始证据的卡片仍可单独展示为识别报价。目录之外的属性组合不得按最相近的配置补全。一次更晚的含糊卡片使同一商品的旧价格退出同配置比价。迟到旧任务保留历史，不覆盖更新的状态。采集失败且没有取得卡片时，现有值按自身 TTL 到期。价格和目标变化时，报价版本递增。
 
 跨店最低价只比较同一个 Variant。按当前平台和店名归店，同一家店有多个匹配入口时只返回价格最低的一条，价格相同按稳定的 ID 排序。价格观察时的普通商品网页入口可能打开商家的默认规格。网页应提示买家核对商家实际展示的配置。
 
@@ -50,8 +52,10 @@ Apple 中国的出厂配置可以包含 `apple_part_number` 和对应具体配�
 | --- | --- |
 | /api/series?q=MacBook | `{items:[{id,name,color,image,note}],mode}`；查询不命中时 items 为空。|
 | /api/series/air/variants?q=MacBook | `{series,items:[{id,attrs,details,color}],mode}`；返回该系列实际存在且匹配查询的配置。 |
-| /api/variants/air13-m4-16-256/offers | `{variant,items:[{id,shop,platform,price_fen,observed_at,version}],mode}`，按报价升序。空数组时额外返回 `empty_scope`，值为 `catalog` 表示当前模式下全站无有效报价，`variant` 表示其他配置有有效报价。 |
+| /api/variants/air13-m4-16-256/offers | `{variant,items:[{id,shop,platform,price_fen,observed_at,version}],recognized_items,mode}`，两组报价各自按价格升序。两组均为空时返回 `empty_scope`，值为 `catalog` 表示当前模式全站无报价，`variant` 表示其他配置或系列有报价。如果其他系列有识别报价，还会返回 `suggested_series`。 |
 | /api/offers/42/destination?version=3 | `{kind,url,offer,variant,series}`。external 的 url 为校验过的平台商品 HTTPS 地址；demo 的 url 为 null，网页在本地展示示例商品。 |
+
+系列列表包含 `recognized_count`。系列配置接口和配置报价接口都返回 `recognized_items`，其中的 `id` 是商品记录 ID，`version` 是截图观测 ID。配置不兼容的识别价仅在系列下可见。前端使用 `GET /api/recognized-offers/<id>/destination?version=<version>` 获取该条商品的原始平台入口。确认时校验商品 ID、销售规格、时效和观测版本。
 
 购买入口校验原报价 ID 和版本。若报价失效、过期、转入复核等，返回 410；当前有效报价已改价或变更店铺、配置、购买入口时返回 409。网页保留原配置，重新获取报价，由用户决定后续购买。
 
