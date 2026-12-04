@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from urllib.parse import parse_qs, urlsplit
 
 from django.db import transaction
 from django.utils.text import slugify
@@ -10,6 +11,10 @@ from django.utils import timezone
 from .models import Listing, Mode, Series, Variant
 
 DIMS = ("size", "chip", "memory", "storage")
+APPLE_PART_NUMBER = re.compile(r"M[A-Z0-9]{4}CH/A", re.ASCII)
+APPLE_FINISHES = {"银色": "silver", "午夜色": "midnight", "星光色": "starlight", "天蓝色": "sky-blue",
+                  "深空黑色": "space-black", "深空灰色": "space-gray", "桃粉色": "blush",
+                  "柑橘黄色": "citrus", "靛蓝色": "indigo"}
 
 
 def normalize(value):
@@ -60,6 +65,71 @@ def _validate_attrs(attrs):
     return result
 
 
+def _part_summary(machine, variant, part):
+    url = _text(machine, "part_number_source_url", 2048, blank=True)
+    evidence = _text(machine, "evidence", 4000, blank=True)
+    if not url and variant.series.key != "neo":
+        return "", evidence
+    target = urlsplit(url)
+    expected = {"fae": ["true"], "node": [f"home/shop_mac/family/macbook_{variant.series.key}"],
+                "step": ["select"], "product": [part]}
+    if (target.scheme != "https" or target.netloc != "www.apple.com.cn" or target.path != "/shop/updateSummary"
+            or target.fragment or parse_qs(target.query, keep_blank_values=True, max_num_fields=8) != expected):
+        raise ValueError("苹果配置摘要来源必须对应同一官方系列及完整订货号")
+    text = normalize(evidence)
+    cores = re.fullmatch(r"(\d+) 核中央处理器 · (\d+) 核图形处理器", variant.details)
+    if not cores:
+        raise ValueError("苹果配置摘要需要完整 CPU 和 GPU 核数")
+    groups = ((r"(\d+)核中央处理器", cores[1]), (r"(\d+)核图形处理器", cores[2]),
+              (r"(\d+gb)统一内存", normalize(variant.memory)),
+              (r"(\d+(?:gb|tb))(?:固态硬盘|存储容量)", normalize(variant.storage)),
+              (r"([ma]\d+(?:pro|max|ultra)?)芯片", normalize(variant.chip)),
+              (r"(m[a-z0-9]{4}ch/a)", normalize(part)))
+    title = rf"{re.escape(normalize(variant.size + variant.series.name))}[-–]{re.escape(normalize(variant.color))}"
+    if (not re.match(title, text) or "中文(拼音)" not in text
+            or (variant.series.key == "pro" and "标准显示屏" not in text)
+            or any(set(re.findall(pattern, text)) != {expected_value} for pattern, expected_value in groups)):
+        raise ValueError("苹果配置摘要缺少订货号或对应的硬件字段")
+    return url, evidence
+
+
+def _import_apple_part(machine, variant):
+    if "apple_part_number" not in machine:
+        return
+    part = _text(machine, "apple_part_number", 9)
+    url = _text(machine, "source_url", 2048)
+    target = urlsplit(url)
+    family = variant.series.key
+    if (not APPLE_PART_NUMBER.fullmatch(part) or target.scheme != "https" or target.netloc != "www.apple.com.cn"
+            or target.query or target.fragment or family not in {"air", "pro", "neo"}
+            or not re.fullmatch(rf"/shop/buy-mac/macbook-{family}/[a-z0-9]+(?:-[a-z0-9]+)*/?", target.path)):
+        raise ValueError("苹果订货号需要完整国行零售编号和对应的 Apple 中国具体配置购买页")
+    slug = target.path.strip("/").split("/")[-1]
+    finish = APPLE_FINISHES.get(variant.color)
+    if not finish or not re.search(rf"(?:^|-){finish}(?:-|$)", slug):
+        raise ValueError("苹果购买页与目录颜色不符")
+    if family in {"air", "pro"}:
+        cores = re.fullmatch(r"(\d+) 核中央处理器 · (\d+) 核图形处理器", variant.details)
+        size = variant.size.split()[0]
+        chip = variant.chip.lower().replace(" ", "-")
+        if not cores or not re.fullmatch(
+            rf"{size}-inch-{finish}-(?:standard-display-)?(?:apple-)?{chip}-chip-"
+            rf"{cores[1]}-core-cpu-{cores[2]}-core-gpu-{variant.memory.lower()}-memory-{variant.storage.lower()}-storage", slug):
+            raise ValueError("苹果购买页与目录的尺寸、芯片、核数或容量不符")
+    elif slug != f"{finish}-{variant.storage.lower()}":
+        raise ValueError("苹果购买页与目录存储容量不符")
+    summary, evidence = _part_summary(machine, variant, part)
+    # Reimporting an older catalog preserves the mapping. A different binding must be investigated.
+    if Variant.objects.filter(mode=variant.mode, apple_part_number=part).exclude(pk=variant.pk).exists():
+        raise ValueError("同一苹果订货号已对应另一配置")
+    changed = Variant.objects.filter(pk=variant.pk, apple_part_number="").update(
+        apple_part_number=part, apple_part_source_url=url, apple_part_summary_url=summary, apple_part_evidence=evidence)
+    if not changed and not Variant.objects.filter(pk=variant.pk, apple_part_number=part, apple_part_source_url=url).exists():
+        raise ValueError("同一配置的苹果订货号或官方来源存在冲突")
+    if not changed and summary:
+        Variant.objects.filter(pk=variant.pk).update(apple_part_summary_url=summary, apple_part_evidence=evidence)
+
+
 @transaction.atomic
 def import_directory(data, mode):
     if not isinstance(data, dict) or not isinstance(data.get("series"), list) or not data["series"]:
@@ -97,6 +167,7 @@ def import_directory(data, mode):
                 # Discovery tools may propose a new label for an existing physical configuration.
                 # Keep the original public identifier and all offer references.
                 variant, _ = Variant.objects.get_or_create(mode=mode, **identity, defaults={"key": key})
+            _import_apple_part(machine, variant)
             new_keywords = [word.strip() for word in keywords]
             variant.keywords = list(dict.fromkeys([*variant.keywords, *new_keywords]))
             variant.save(update_fields=["keywords"])

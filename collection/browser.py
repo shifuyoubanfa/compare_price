@@ -73,9 +73,27 @@ _MARK_CARDS = """({selectors, linkSelector}) => {
     }
     roots.sort((a,b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
     document.querySelectorAll('[data-compare-card-index]').forEach(el=>el.removeAttribute('data-compare-card-index'));
+    function resultList(el) {
+        const parent = el.parentElement;
+        const explicit = parent.closest('ul,ol,[role="list"],[role="grid"]');
+        if (explicit) return explicit;
+        // Some lists use a CSS grid with a wrapper around each card.
+        for (let box=parent; box && box!==document.body; box=box.parentElement) {
+            const layout = getComputedStyle(box).display;
+            if (['grid','inline-grid','flex','inline-flex'].includes(layout)
+                    && roots.some(other=>other!==el && box.contains(other))) return box;
+            if (box.matches('main,section,aside,nav,header,footer')) break;
+        }
+        return parent;
+    }
+    const listIds = new Map();
     return roots.map((el,index) => {
-        el.setAttribute('data-compare-card-index',String(index));
-        return {index, links:links(el,'a[href]').map(a=>a.href), text:el.innerText.slice(0,500)};
+        const list = resultList(el);
+        if (!listIds.has(list)) listIds.set(list, listIds.size);
+        const listId = listIds.get(list);
+        const marker = listId + '-' + index;
+        el.setAttribute('data-compare-card-index', marker);
+        return {marker, listId, links:links(el,'a[href]').map(a=>a.href), text:el.innerText.slice(0,500)};
     });
 }"""
 
@@ -237,7 +255,8 @@ def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, i
                 continue
             seen.add((identity, ordinal))
             rank = len(captured) + 1
-            locator = page.locator(f'[data-compare-card-index="{node["index"]}"]')
+            target = f'[data-compare-card-index="{node["marker"]}"]'
+            locator = page.locator(target)
             locator.scroll_into_view_if_needed(timeout=4000)
             locator.evaluate("""async el => {
                 const imgs = [...el.querySelectorAll('img')].filter(im => im.currentSrc || im.src);
@@ -245,8 +264,10 @@ def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, i
                                     new Promise(done=>setTimeout(done,1100))]);
             }""")
             evidence = folder / f"{rank:02d}.png"
+            # Keep the full card box while preventing adjacent list cards from painting inside it.
+            peers = f'[data-compare-card-index^="{node["listId"]}-"]:not({target})'
             locator.screenshot(path=str(evidence), type="png", timeout=6000, animations="disabled",
-                               scale="css")
+                               scale="css", style=f"{peers} {{ opacity: 0 !important; }}")
             # A lazy/virtualized result may have been reused during the screenshot.
             # Reject the observation if the card is no longer bound to this destination.
             after = locator.evaluate("""el => {

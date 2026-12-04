@@ -14,8 +14,9 @@ from django.utils import timezone
 
 from collection.platforms import parse_listing_url
 
-from .catalog import DIMS, catalog_keywords, normalize
+from .catalog import APPLE_FINISHES, DIMS, catalog_keywords, normalize
 from .models import Listing, Mode, Observation, Variant
+from .part_numbers import quote_by_part
 
 __all__ = ["catalog_keywords", "ingest_observation", "fresh_offers", "current_listings"]
 
@@ -24,7 +25,6 @@ OTHER_GOODS = re.compile(r"二手|翻新|租赁|出租|准新|配件|保护壳|�
 PRICE_AMOUNT = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\d.,])")
 PRICE_PREFIX = re.compile(r"(?:展示价|标价|售价|价格|商品价|现价|单价|价格为|人民币|RMB|CNY|[¥￥元：:\s])+",
                           re.IGNORECASE)
-MAC_COLORS = {"天蓝色", "午夜色", "星光色", "银色", "深空黑色", "深空灰色"}
 # The catalog uses Apple's marketed whole-inch size; cards often print the panel diagonal.
 PANEL_SIZES = {("air", "13.6"): "13", ("air", "15.3"): "15",
                ("pro", "14.2"): "14", ("pro", "16.2"): "16"}
@@ -110,11 +110,7 @@ def _quote_variant(record):
         return None, "缺少店名、标题或可见原文"
     if record.get("ambiguous") is not False or record.get("available") is False:
         return None, "配置不唯一或明确无货"
-    if not isinstance(attrs, dict) or any(not isinstance(attrs.get(k), str) or not attrs[k] for k in DIMS):
-        return None, "四项基础配置不完整"
     color, series = record.get("color"), record.get("series")
-    if not isinstance(color, str) or not color.strip() or not isinstance(series, str):
-        return None, "颜色或系列未知"
     visible = normalize(evidence)
     shop_name = normalize(shop)
     badges = {"apple授权经销商", "苹果授权经销商", "授权经销商", "官方授权", "品牌授权", "自营", "京东物流"}
@@ -135,10 +131,17 @@ def _quote_variant(record):
     qualified_amount = re.search(rf"{terms}[¥￥:]?{amount_token}|{amount_token}(?:元)?(?:起|{terms})", visible)
     if qualified_amount or PRICE_PREFIX.sub("", label.replace(amounts[0], "", 1)) or normalize(label) not in visible:
         return None, "原文未明确显示该单价"
+    by_part = quote_by_part(record, PANEL_SIZES)
+    if by_part is not None:
+        return by_part
+    if not isinstance(attrs, dict) or any(not isinstance(attrs.get(k), str) or not attrs[k] for k in DIMS):
+        return None, "四项基础配置不完整"
+    if not isinstance(color, str) or not color.strip() or not isinstance(series, str):
+        return None, "颜色或系列未知"
     original = unicodedata.normalize("NFKC", evidence).casefold()
     if normalize(color) not in visible:
         return None, "可见原文未标明颜色"
-    if any(other in visible for other in MAC_COLORS - {color}):
+    if any(other != color and other in visible for other in APPLE_FINISHES):
         return None, "卡片存在多个颜色"
     reported_details = record.get("details")
     if reported_details and (not isinstance(reported_details, str) or not _details_supported(reported_details, evidence)):

@@ -33,10 +33,19 @@ class Variant(models.Model):
     color = models.CharField(max_length=40)
     details = models.CharField(max_length=150, blank=True)
     keywords = models.JSONField(default=list)
+    apple_part_number = models.CharField(max_length=9, blank=True, default="")
+    apple_part_source_url = models.URLField(max_length=2048, blank=True, default="")
+    apple_part_summary_url = models.URLField(max_length=2048, blank=True, default="")
+    apple_part_evidence = models.TextField(blank=True, default="")
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["mode", "key"], name="unique_variant_key"),
+            models.UniqueConstraint(fields=["mode", "apple_part_number"], condition=~models.Q(apple_part_number=""),
+                                    name="unique_apple_part_per_mode"),
+            models.CheckConstraint(condition=(models.Q(apple_part_number="", apple_part_source_url="")
+                                   | (~models.Q(apple_part_number="") & ~models.Q(apple_part_source_url=""))),
+                                   name="apple_part_has_source"),
             models.UniqueConstraint(
                 fields=["series", "size", "chip", "memory", "storage", "color", "details"],
                 name="unique_exact_configuration",

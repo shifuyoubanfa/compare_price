@@ -115,6 +115,21 @@ class CollectionPipelineTests(TestCase):
     def destination(self, offer):
         return self.client.get(f"/api/offers/{offer['id']}/destination", {"version":offer["version"]})
 
+    def test_part_number_plan_submits_verified_keywords_only(self):
+        plan = self.var / "catalog.json"
+        word = "MacBook Air MDH74CH/A"
+        plan.write_text(json.dumps({"search_keywords": ["MacBook"], "part_number_keywords": [
+            {"keyword": word, "apple_part_number": "MDH74CH/A",
+             "source_url": "https://www.apple.com.cn/shop/buy-mac/macbook-air"}
+        ]}))
+        self.collect("--platform", "jd", "--part-number-plan", str(plan), "--limit", "1", "--capture-only")
+        self.assertEqual(self.capture_mock.call_args.args, ("jd", word))
+        plan.write_text('{"search_keywords": ["MacBook"]}')
+        with self.assertRaisesRegex(CommandError, "part_number_keywords"):
+            self.collect("--platform", "jd", "--part-number-plan", str(plan), "--capture-only")
+        self.assertEqual(self.capture_mock.call_count, 1)
+        self.http.assert_not_called()
+
     def test_capture_vision_ingest_sorted_api_and_changed_destination_version(self):
         args = ("--platform", "jd", "--keyword", "MacBook test keyword", "--limit", "3")
         self.collect(*args)
@@ -252,7 +267,7 @@ class BrowserSessionTests(SimpleTestCase):
                 page.url = url
             page.goto.side_effect = navigate
             link = "https://item.jd.com/1.html" if platform == "jd" else "https://item.taobao.com/item.htm?id=1"
-            page.evaluate.return_value = [{"index": 0, "links": [link], "text": "fixture"}]
+            page.evaluate.return_value = [{"marker": "0-0", "listId": 0, "links": [link], "text": "fixture"}]
             page.locator.return_value.evaluate.return_value = [link]
             def screenshot(*, path, **unused):
                 Path(path).write_bytes(png(1))

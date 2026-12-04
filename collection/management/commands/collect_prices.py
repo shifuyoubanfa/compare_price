@@ -16,7 +16,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--platform", choices=list(PLATFORMS), action="append", help="可重复，默认三个平台")
         parser.add_argument("--keyword", action="append", help="可重复，默认来自 live 标准目录")
-        parser.add_argument("--keyword-plan", type=Path, help="读取 discover_catalog 生成文件中的 search_keywords")
+        plans = parser.add_mutually_exclusive_group()
+        plans.add_argument("--keyword-plan", type=Path, help="读取 discover_catalog 生成文件中的 search_keywords")
+        plans.add_argument("--part-number-plan", type=Path, help="从同一个目录文件中读取经 Apple 资料核实的订货号搜索词")
         parser.add_argument("--limit", type=int, default=10)
         parser.add_argument("--max-new-images", type=int,
                             help="本轮最多识别多少张不同的新截图。默认不限，0 仅复用缓存，推迟的截图可下次重放")
@@ -38,18 +40,27 @@ class Command(BaseCommand):
         if not 1 <= o["limit"] <= 100:
             raise CommandError("--limit 应为 1 到 100")
         run = o["from_run"]
-        if run and (o["keyword_plan"] or o["keyword"] or o["platform"] or o["capture_only"] or o["headed"] or o["profile_dir"]):
+        plan = o["keyword_plan"] or o["part_number_plan"]
+        if run and (plan or o["keyword"] or o["platform"] or o["capture_only"] or o["headed"] or o["profile_dir"]):
             raise CommandError("--from-run 读取已采集任务，不与搜索或截图选项一起使用")
         if not run:
-            if o["keyword_plan"]:
+            if plan:
                 if o["keyword"]:
-                    raise CommandError("--keyword-plan 和 --keyword 请选择一种")
+                    raise CommandError("关键词计划与 --keyword 请选择一种")
                 try:
-                    words = read_json(o["keyword_plan"])["search_keywords"]
+                    data = read_json(plan)
+                    if o["part_number_plan"]:
+                        rows = data["part_number_keywords"]
+                        if not isinstance(rows, list) or not rows:
+                            raise ValueError
+                        words = [row["keyword"] for row in rows]
+                    else:
+                        words = data["search_keywords"]
                     if not isinstance(words, list) or not all(isinstance(w, str) for w in words):
                         raise ValueError
                 except (OSError, ValueError, TypeError, KeyError) as exc:
-                    raise CommandError("关键词计划需要有效的 search_keywords 字符串数组") from exc
+                    field = "part_number_keywords" if o["part_number_plan"] else "search_keywords"
+                    raise CommandError(f"关键词计划缺少有效的 {field} 数组") from exc
             else:
                 words = o["keyword"] if o["keyword"] is not None else catalog_keywords()
             words = list(dict.fromkeys(w.strip() for w in words if w.strip()))

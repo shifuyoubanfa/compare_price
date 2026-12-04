@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import tempfile
@@ -194,6 +195,52 @@ class CardCaptureTests(TestCase):
                               '<a href="https://item.jd.com/2.html">买商品二</a></li>')
         card=_cards_on_page(self.page,"jd","kw",1,self.folder)[0]
         self.assertEqual((card.listing_id,card.url),("",""))
+
+    def test_overlapping_cards_keep_their_own_pixels_and_unrelated_ui(self):
+        self.page.context.set_offline(True)
+        self.page.set_content("""
+            <style>
+                body { margin: 0 }
+                .results { display: grid }
+                .results article { position: absolute; width: 220px; height: 120px; }
+                a { display: block; height: 24px }
+                .first { background: #0000ff; }
+                .first footer { position: absolute; bottom: 0; width: 100%; height: 24px; background: #00ff00 }
+                .second { top: 100px; background: #ff0000 }
+                #notice { position: fixed; left: 145px; top: 103px; width: 12px; height: 12px;
+                          z-index: 3; background: #ffff00 }
+                aside article { position: fixed; left: 175px; top: 103px; width: 50px; height: 48px;
+                                box-sizing: border-box; padding-top: 22px; z-index: 4; background: #ff00ff }
+            </style>
+            <main class="results">
+                <div><article class="first" data-sku="11"><a href="https://item.jd.com/11.html">商品一</a>
+                    <footer>甲店</footer></article></div>
+                <div><article class="second" data-sku="12"><a href="https://item.jd.com/12.html">商品二</a>乙店</article></div>
+            </main>
+            <div id="notice" aria-label="页面提示"></div>
+            <aside role="list"><article data-sku="13">其他列表</article></aside>
+        """)
+        cards = _cards_on_page(self.page, "jd", "sample", 2, self.folder, wait_seconds=1)
+        self.assertEqual([card.listing_id for card in cards], ["11", "12"])
+        images = [base64.b64encode(card.screenshot_path.read_bytes()).decode("ascii") for card in cards]
+        pixels = self.page.evaluate("""async images => Promise.all(images.map(async (png, index) => {
+            const img = new Image();
+            img.src = 'data:image/png;base64,' + png;
+            await img.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const y = index === 0 ? 110 : 10;
+            return [120, 150, 200].map(x => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3));
+        }))""", images)
+        self.assertEqual(pixels, [
+            [[0, 255, 0], [255, 255, 0], [255, 0, 255]],
+            [[255, 0, 0], [255, 255, 0], [255, 0, 255]],
+        ])
+        self.assertEqual(self.page.locator("article").evaluate_all(
+            "cards => cards.map(el => getComputedStyle(el).opacity)"), ["1", "1", "1"])
 
     def test_empty_login_and_verification_have_different_outcomes(self):
         for text,code in [("未找到相关商品","no_results"),("登录后查看搜索结果","login_required"),

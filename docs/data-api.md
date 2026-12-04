@@ -15,6 +15,8 @@ Series 与 Variant 的演示和实采命名空间完全独立。网页读取 PRI
 
 ## 目录导入
 
+Apple 中国的出厂配置可以包含 `apple_part_number` 和对应具体配置页的 `source_url`。同一环境中的完整订货号只绑定一个配置。平台的商品 ID 或销售规格 ID 单独存储。机身型号、搜索词和部分可见的订货号均不足以识别这条映射。
+
 运行 `python manage.py import_catalog <path>` 将下面结构导入 live。数据文件顶层为 series 数组。每个 variant 的 keywords 是供定时任务复用的精确检索词。管理函数 `pricing.services.catalog_keywords()` 只返回 live 目录去重后的词。演示种子通过单独的 `python manage.py seed_demo` 命令载入。
 
 ```json

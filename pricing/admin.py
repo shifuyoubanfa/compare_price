@@ -26,7 +26,7 @@ class SeriesAdmin(AuditAdmin):
 class VariantAdmin(AuditAdmin):
     list_display = ("key", "series", "size", "chip", "memory", "storage", "color")
     list_filter = ("mode", "chip")
-    search_fields = ("key",)
+    search_fields = ("key", "apple_part_number")
 
 
 @admin.register(Listing)

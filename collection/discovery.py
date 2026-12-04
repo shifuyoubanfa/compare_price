@@ -2,11 +2,12 @@
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from http.client import HTTPException
 from itertools import zip_longest
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from collection import providers
@@ -42,9 +43,22 @@ COLOR_LABELS = {
     "Midnight": "午夜色", "Sky Blue": "天蓝色", "Starlight": "星光色",
     "Blush": "桃粉色", "Citrus": "柑橘黄色", "Indigo": "靛蓝色",
 }
+APPLE_PART = re.compile(r"M[A-Z0-9]{4}CH/A")
+APPLE_STORE = "https://www.apple.com.cn/shop/buy-mac/macbook-"
+
+
+@dataclass
+class AppleStoreIndex:
+    text: str
+    part_numbers: list
+    links: set
 
 
 class DiscoveryError(Exception):
+    pass
+
+
+class StoreSummaryUnavailable(Exception):
     pass
 
 
@@ -68,11 +82,16 @@ class PageText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.links = set()
         self.skip = 0
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "style", "svg", "noscript", "nav"}:
             self.skip += 1
+        if tag == "a" and not self.skip:
+            href = dict(attrs).get("href")
+            if href:
+                self.links.add(href.strip())
 
     def handle_endtag(self, tag):
         if tag in {"script", "style", "svg", "noscript", "nav"}:
@@ -83,6 +102,31 @@ class PageText(HTMLParser):
             self.parts.append(data.strip())
 
 
+def store_index(url, html, text, links):
+    if url.rstrip("/") not in {APPLE_STORE + family for family in ("air", "pro", "neo")}:
+        return text
+    start = re.search(r"window\.PRODUCT_SELECTION_BOOTSTRAP\s*=\s*\{\s*productSelectionData:\s*", html)
+    if not start:
+        return text
+    try:
+        data, _ = json.JSONDecoder().raw_decode(html, start.end())
+        numbers = []
+        for item in data["products"]:
+            if not isinstance(item, dict) or item.get("type") != "PRECONFIGURED_BTR":
+                continue
+            number = item.get("btrOrFdPartNumber")
+            dims = item.get("dimensions")
+            if (isinstance(number, str) and APPLE_PART.fullmatch(number) and isinstance(dims, dict)
+                    and dims.get("display-dimensionFinish", "standard") == "standard"):
+                numbers.append(number)
+        base = url.rstrip("/") + "/"
+        product_links = {link for href in links if (link := urljoin(base, href)).startswith(base)
+                         and re.fullmatch(r"[a-z0-9-]+", link[len(base):])}
+        return AppleStoreIndex(text, list(dict.fromkeys(numbers)), product_links)
+    except (TypeError, ValueError, KeyError):
+        return text
+
+
 def webpage(url):
     if not official_url(url):
         raise DiscoveryError("资料来源必须是 Apple 官方 HTTPS 页面")
@@ -91,8 +135,9 @@ def webpage(url):
             return ""
         raw = r.read(MAX_SOURCE_BYTES)
     parser = PageText()
-    parser.feed(raw.decode("utf-8", "replace"))
-    return " ".join(parser.parts)[:MAX_SOURCE_CHARS]
+    html = raw.decode("utf-8", "replace")
+    parser.feed(html)
+    return store_index(url, html, " ".join(parser.parts)[:MAX_SOURCE_CHARS], parser.links)
 
 
 def vendor_post(path, payload, key):
@@ -128,6 +173,8 @@ def retrieve_sources(key, per_search):
             snippet = str(row.get("content") or "")[:2400]
             try:
                 page = webpage(link)
+                if isinstance(page, AppleStoreIndex):
+                    page = page.text
             except (DiscoveryError, OSError, URLError, ValueError):
                 page = ""
             if snippet or page:
@@ -227,6 +274,92 @@ def interleave_families(rows, limit):
     return selected
 
 
+def read_store_summary(url):
+    with build_opener(AppleRedirects()).open(Request(url, headers={"Accept-Language": "zh-CN"}), timeout=10) as response:
+        if response.headers.get_content_type() != "application/json":
+            raise ValueError("Apple 配置摘要格式异常")
+        raw = response.read(128_001)
+    if len(raw) > 128_000:
+        raise ValueError("Apple 配置摘要过大")
+    return json.loads(raw)["body"]["response"]["summarySection"]["summary"]
+
+
+def exact_store_configuration(family, number, links):
+    """The public buy flow's read-only summary must identify the requested retail part itself."""
+    if family not in {"Air", "Pro", "Neo"} or not isinstance(number, str) or not APPLE_PART.fullmatch(number):
+        return None
+    params = {"fae": "true", "node": "home/shop_mac/family/macbook_" + family.lower(),
+              "step": "select", "product": number}
+    summary_url = "https://www.apple.com.cn/shop/updateSummary?" + urlencode(params)
+    try:
+        summary = read_store_summary(summary_url)
+        if summary["partNumber"] != number:
+            return None
+        description = summary["productDescription"]
+        options = {}
+        for section in description["summaryProductDescSections"]:
+            for option in section["descriptionSections"]:
+                name = option["optionGroupType"]
+                if name not in {"memory", "storage", "keyboard", "display"}:
+                    continue
+                value = option["value"]
+                if name in options and options[name] != value:
+                    return None
+                options[name] = value
+        title = " ".join(summary["productTitle"].split())
+        identity = re.fullmatch(r"(\d{1,2}) 英寸 MacBook (Air|Pro|Neo)\s*[-–]\s*(\S+)", title)
+        if not identity or identity[2] != family or identity[3] not in COLOR_LABELS.values():
+            return None
+        if "中文(拼音)" not in normalize(options["keyboard"]):
+            return None
+        display = options.get("display")
+        if (family == "Pro" or display) and display != "标准显示屏":
+            return None
+        headline = " ".join([description["productTitle"], description["subTitle"]])
+        chips = set(" ".join(m.split()) for m in re.findall(rf"({CHIP})\s*芯片", headline))
+        cpu = re.search(r"(\d+)\s*核中央处理器", headline)
+        gpu = re.search(r"(\d+)\s*核图形处理器", headline)
+        memory = re.fullmatch(r"(\d+GB)\s*统一内存", options["memory"])
+        storage = re.fullmatch(r"(\d+(?:GB|TB))\s*(?:固态硬盘|存储容量)", options["storage"])
+        if len(chips) != 1 or not all((cpu, gpu, memory, storage)):
+            return None
+        chip = chips.pop()
+        english = next(key for key, value in COLOR_LABELS.items() if value == identity[3])
+        color_slug = english.lower().replace(" ", "-")
+        if family == "Neo":
+            slug = f"{color_slug}-{storage[1].lower()}"
+        else:
+            finish = "-standard-display-apple" if family == "Pro" else ""
+            slug = (f"{identity[1]}-inch-{color_slug}{finish}-{chip.lower().replace(' ', '-')}-chip-"
+                    f"{cpu[1]}-core-cpu-{gpu[1]}-core-gpu-{memory[1].lower()}-memory-{storage[1].lower()}-storage")
+        page = APPLE_STORE + family.lower() + "/" + slug
+        if page not in links:
+            return None
+        lines = [summary["productTitle"], description["productTitle"], description["subTitle"],
+                 options["memory"], options["storage"], options["keyboard"]]
+        if display:
+            lines.append(display)
+        lines.append(number)
+        return {"family": family, "size": identity[1] + " 英寸", "chip": chip, "memory": memory[1],
+                "storage": storage[1], "color": identity[3],
+                "details": f"{cpu[1]} 核中央处理器 · {gpu[1]} 核图形处理器",
+                "apple_part_number": number, "part_number_source_url": summary_url,
+                "source_url": page, "evidence": "\n".join(lines)}
+    except HTTPError as exc:
+        exc.close()
+        if exc.code in {401, 403, 429} or exc.code >= 500:
+            raise StoreSummaryUnavailable from exc
+        return None
+    except (OSError, HTTPException) as exc:
+        raise StoreSummaryUnavailable from exc
+    except (DiscoveryError, TypeError, AttributeError, ValueError, KeyError):
+        return None
+
+
+def configuration_key(row):
+    return tuple(row[key] for key in ("family", "size", "chip", "memory", "storage", "color", "details"))
+
+
 def prioritize_search_keywords(result, limit):
     """Rank cited SKU queries by family, retaining one chip query for an uncovered family."""
     evidence = result["keyword_sources"].copy()
@@ -249,6 +382,7 @@ def prioritize_search_keywords(result, limit):
 
 def discover_bailian(provider, per_search=3, max_variants=36):
     sources = {}
+    store_indexes = {}
     attempted_urls = set()
 
     def read_source(url, title, method):
@@ -259,6 +393,10 @@ def discover_bailian(provider, per_search=3, max_variants=36):
             body = webpage(url)
         except (DiscoveryError, OSError, HTTPException, ValueError):
             return
+        if isinstance(body, AppleStoreIndex):
+            family = url.rstrip("/").rsplit("-", 1)[-1].title()
+            store_indexes[family] = body
+            body = body.text
         source = {"url": url, "title": title, "text": body, "retrieval": method}
         if next(model_keywords(source), None) or STORE_ROW.search(body):
             sources[url] = source
@@ -302,14 +440,47 @@ def discover_bailian(provider, per_search=3, max_variants=36):
         for match in STORE_ROW.finditer(source["text"]):
             row = store_configuration(match)
             if row:
-                fingerprint = tuple(row.values())
+                fingerprint = configuration_key(row)
                 candidates.setdefault(fingerprint, {**row, "source_url": source["url"], "evidence": match[0]})
+
+    parts = ({"family": family, "number": number}
+             for family, index in store_indexes.items() for number in index.part_numbers)
+    verified = {}
+    ambiguous = set()
+    for item in interleave_families(parts, max_variants):
+        family = item["family"]
+        try:
+            row = exact_store_configuration(family, item["number"], store_indexes[family].links)
+        except StoreSummaryUnavailable:
+            break
+        if not row:
+            continue
+        identity = configuration_key(row)
+        if identity in verified and verified[identity]["apple_part_number"] != row["apple_part_number"]:
+            ambiguous.add(identity)
+        verified[identity] = row
+    for identity in ambiguous:
+        del verified[identity]
+    for identity, row in verified.items():
+        candidates[identity] = row
+        sources[row["source_url"]] = {"url": row["source_url"], "title": "MacBook " + row["family"] + " · " + row["apple_part_number"],
+                                      "text": row["evidence"], "retrieval": "apple_direct",
+                                      "part_number_source_url": row["part_number_source_url"]}
 
     source_list = list(sources.values())
     if not source_list:
         raise DiscoveryError(f"未能读取 Apple 官方资料，目录保留。{search_error}")
     selected = interleave_families(keywords.values(), max_variants)
     result = catalog_from_candidates(interleave_families(candidates.values(), max_variants), source_list, selected)
+    result["part_number_keywords"] = []
+    for series in result["series"]:
+        for variant in series["variants"]:
+            row = verified.get(configuration_key({"family": series["id"].title(), **variant, **variant["attrs"]}))
+            if row and variant["source_url"] == row["source_url"]:
+                number = row["apple_part_number"]
+                variant.update(apple_part_number=number, part_number_source_url=row["part_number_source_url"])
+                result["part_number_keywords"].append({"keyword": series["name"] + " " + number,
+                                                       "source_url": variant["source_url"], "apple_part_number": number})
     result["keyword_sources"] = {" ".join(row["terms"]): row["source_url"] for row in selected}
     prioritize_search_keywords(result, max_variants)
     result["discovered_series"] = list(dict.fromkeys(
@@ -375,7 +546,8 @@ def configuration_is_quoted(row, quote):
     parts = ("MacBook " + row["family"], row["size"], row["color"], row["memory"], row["storage"])
     if not all(normalize(part) in quote for part in parts):
         return False
-    observed_chips = set(re.findall(r"(?:m|a)\d+(?:pro|max|ultra)?", quote))
+    without_part_number = re.sub(r"m[a-z0-9]{4}ch/a", "", quote)
+    observed_chips = set(re.findall(r"(?:m|a)\d+(?:pro|max|ultra)?", without_part_number))
     return observed_chips == {normalize(row["chip"])}
 
 

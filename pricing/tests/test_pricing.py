@@ -92,6 +92,7 @@ class PricingTests(TestCase):
 
     def test_weak_or_unsafe_evidence_cannot_publish(self):
         examples = [
+            {"evidence_text": self.card["evidence_text"] + " 或桃粉色"},
             {"shop": "Apple 授权经销商", "evidence_text": self.card["evidence_text"].replace("甲店", "Apple 授权经销商")},
             {"evidence_text": self.card["evidence_text"] + " 国补后"},
             {"price_kind":"from"}, {"price_text":"¥6,299起"}, {"price_text":"券后¥6,299"},
