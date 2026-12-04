@@ -257,6 +257,9 @@ def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, i
             }""", timeout=4000)
             if require_search and not _matches_search(page.url, spec, keyword):
                 evidence.unlink(missing_ok=True)
+                gate = _gate_for_url(page.url)
+                if gate:
+                    raise CollectionError(gate, _SIGNAL_HINTS[gate])
                 raise CollectionError("search_context_mismatch", "截图时页面已离开请求的搜索结果")
             if {d for u in after if (d := parse_listing_url(platform, u))} != destinations:
                 listing_id, url = "", ""

@@ -1,12 +1,13 @@
 """Exercise the CLI, VLM HTTP boundary, archived runs, DB and public read APIs together."""
 import base64
+from importlib.util import find_spec
 from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
-from unittest import mock
+from unittest import mock, skipUnless
 from urllib.error import HTTPError
 import zlib
 
@@ -237,6 +238,7 @@ class CollectionPipelineTests(TestCase):
         self.http.assert_not_called()
 
 
+@skipUnless(find_spec("playwright"), "optional collector dependency unavailable")
 class BrowserSessionTests(SimpleTestCase):
     def capture_with_gates(self, *, headed, platforms, signals):
         directory = TemporaryDirectory()

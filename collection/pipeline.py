@@ -40,7 +40,7 @@ def capture_batch(platforms, keywords, limit, *, profile_dir=None, headed=False,
     manifest = {"run_id": run_id, "started_at": datetime.now(timezone.utc).isoformat(), "tasks": []}
     file = directory / "manifest.json"
     write_json(file, manifest)
-    for platform in platforms:
+    for platform in dict.fromkeys(platforms):
         unavailable = None
         with PlatformSession(platform, profile_dir, headed) as session:
             for word in keywords:
