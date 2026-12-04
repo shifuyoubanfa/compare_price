@@ -2,10 +2,11 @@
 import os
 import sys
 import time
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from .platforms import PLATFORMS, parse_listing_url
@@ -85,8 +86,8 @@ def _gate_for_url(url):
     domains = ("jd.com", "taobao.com", "tmall.com", "yangkeduo.com", "pinduoduo.com")
     if not any(host == site or host.endswith("." + site) for site in domains):
         return None
-    if host in {"passport.jd.com", "passport.m.jd.com", "login.taobao.com", "login.m.taobao.com",
-                "login.tmall.com"} or target.path.endswith("/login.html"):
+    if host in {"passport.jd.com", "passport.m.jd.com", "plogin.m.jd.com", "login.taobao.com",
+                "login.m.taobao.com", "login.tmall.com"} or target.path.endswith("/login.html"):
         return "login_required"
     if host == "cfe.m.jd.com" or "/punish" in target.path or "/captcha" in target.path:
         return "verification_required"
@@ -110,6 +111,8 @@ def _page_signal(page):
         frame_signal = _gate_for_url(url)
         if frame_signal:
             return frame_signal
+    if "访问频繁导致无法搜索，请稍后再试" in body:
+        return "access_denied"
     if any(x in title + body for x in ("拖动滑块", "请完成安全验证", "请完成下方验证", "访问被限制",
                                       "验证码拦截", "请完成验证后继续", "人机验证")):
         return "verification_required"
@@ -124,37 +127,103 @@ def _page_signal(page):
 
 
 _SIGNAL_HINTS = {
+    "access_denied": "平台提示访问频繁导致无法搜索，请稍后再试",
     "login_required": "平台需要正常登录才能读取搜索列表",
     "verification_required": "搜索页出现平台访问验证",
     "no_results": "搜索页报告没有相关商品",
 }
 
 
-def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, interactive=False):
+def _matches_search(url, spec, keyword):
+    target = urlsplit(spec.search_url)
+    try:
+        current = urlsplit(url)
+        query = parse_qs(current.query, keep_blank_values=True, max_num_fields=200)
+    except ValueError:
+        return False
+    return (current.scheme == target.scheme and current.netloc.lower() == target.netloc
+            and current.path.rstrip("/") == target.path.rstrip("/")
+            and query.get(spec.query_parameter) == [keyword.strip()])
+
+
+def _open_search(page, url):
+    response = page.goto(url, timeout=30000, wait_until="domcontentloaded")
+    if response and response.status >= 400:
+        code = "access_denied" if response.status in (401, 403, 429) else "http_error"
+        raise CollectionError(code, f"搜索入口返回 HTTP {response.status}")
+
+
+def _document_changed(exc):
+    message = str(exc).lower()
+    return "execution context was destroyed" in message or "cannot find context with specified id" in message
+
+
+@dataclass
+class ManualWait:
+    used: bool = False
+
+
+def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, interactive=False,
+                   require_search=False, manual_wait=None):
+    from playwright.sync_api import Error
+
     spec = PLATFORMS[platform]
     deadline = time.monotonic() + wait_seconds
     login_deadline = None
+    waiting_signal = None
+    if manual_wait is None:
+        manual_wait = ManualWait()
+    login_wait = int(os.environ.get("PRICE_MANUAL_WAIT_SECONDS", "90")) if interactive else 0
+    if interactive and not 1 <= login_wait <= 3600:
+        raise ValueError("PRICE_MANUAL_WAIT_SECONDS 应为 1 到 3600 秒")
     seen = set()
     captured = []
     idle_rounds = 0
+    restored_search = False
+    navigation_retries = 0
     while True:
-        signal = _page_signal(page)
-        if signal:
-            if signal == "no_results" and captured:
-                break
-            if interactive and signal in {"login_required", "verification_required"}:
-                if login_deadline is None:
-                    print(f"{_SIGNAL_HINTS[signal]}。可在当前浏览器手动完成，最多等待 90 秒。", file=sys.stderr)
-                    login_deadline = time.monotonic() + 90
-                if time.monotonic() < login_deadline:
-                    page.wait_for_timeout(750)
-                    continue
+        try:
+            signal = _page_signal(page)
+            on_search = not require_search or _matches_search(page.url, spec, keyword)
+            nodes = []
+            if not signal and on_search:
+                nodes = page.evaluate(_MARK_CARDS, {"selectors": spec.card_selectors,
+                                                   "linkSelector": spec.link_selectors})
+        except Error as exc:
+            # PDD may replace the search document with its login page during a DOM read.
+            # Recheck the new document and its URL before accepting any cards.
+            if not _document_changed(exc) or navigation_retries >= 3:
+                raise
+            navigation_retries += 1
+            page.wait_for_timeout(200)
+            continue
+        if signal == "access_denied":
             raise CollectionError(signal, _SIGNAL_HINTS[signal])
-        if login_deadline is not None:
+        if signal in {"login_required", "verification_required"}:
+            if interactive and not manual_wait.used:
+                manual_wait.used = True
+                waiting_signal = signal
+                print(f"{_SIGNAL_HINTS[signal]}。本批次仅等待一次，最多 {login_wait} 秒。", file=sys.stderr)
+                login_deadline = time.monotonic() + login_wait
+            if waiting_signal == signal and time.monotonic() < login_deadline:
+                page.wait_for_timeout(750)
+                continue
+            raise CollectionError(signal, _SIGNAL_HINTS[signal])
+        if waiting_signal is not None:
+            waiting_signal = None
             deadline = time.monotonic() + wait_seconds
-            login_deadline = None
-        nodes = page.evaluate(_MARK_CARDS, {"selectors": spec.card_selectors,
-                                             "linkSelector": spec.link_selectors})
+        if not on_search:
+            # A completed login sometimes lands on the homepage or a previous search.
+            if restored_search or captured:
+                raise CollectionError("search_context_mismatch", "当前页面与请求的平台搜索入口或关键词不一致")
+            restored_search = True
+            _open_search(page, spec.search(keyword.strip()))
+            deadline = time.monotonic() + wait_seconds
+            continue
+        if signal == "no_results":
+            if captured:
+                break
+            raise CollectionError(signal, _SIGNAL_HINTS[signal])
         before = len(captured)
         occurrences = {}
         for node in nodes:
@@ -186,6 +255,9 @@ def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, i
                 return [...(el.matches('a[href]') ? [el] : []), ...el.querySelectorAll('a[href]')]
                     .filter(visible).map(a=>a.href);
             }""", timeout=4000)
+            if require_search and not _matches_search(page.url, spec, keyword):
+                evidence.unlink(missing_ok=True)
+                raise CollectionError("search_context_mismatch", "截图时页面已离开请求的搜索结果")
             if {d for u in after if (d := parse_listing_url(platform, u))} != destinations:
                 listing_id, url = "", ""
             captured.append(CapturedCard(platform, keyword, rank, listing_id, url, evidence,
@@ -195,52 +267,75 @@ def _cards_on_page(page, platform, keyword, limit, folder, *, wait_seconds=12, i
         idle_rounds = idle_rounds + 1 if len(captured) == before else 0
         if (captured and idle_rounds >= 3) or time.monotonic() >= deadline:
             break
-        page.evaluate("() => window.scrollBy(0, Math.max(400, window.innerHeight * 0.8))")
+        try:
+            page.evaluate("() => window.scrollBy(0, Math.max(400, window.innerHeight * 0.8))")
+        except Error as exc:
+            if not _document_changed(exc) or navigation_retries >= 3:
+                raise
+            navigation_retries += 1
         page.wait_for_timeout(500)
     if not captured:
         raise CollectionError("unrecognized_layout", "未能识别商品卡片；请核对页面结构或平台访问状态")
     return captured
 
 
-def capture_search(platform, keyword, *, limit, evidence_dir, profile_dir=None, headed=False):
+class PlatformSession(ExitStack):
+    """Open a browser lazily, then keep its page and manual-wait allowance for this platform."""
+    def __init__(self, platform, profile_dir=None, headed=False):
+        super().__init__()
+        self.platform = platform
+        self.profile_dir = profile_dir
+        self.headed = headed
+        self.manual_wait = ManualWait()
+        self.page = None
+
+    def get_page(self):
+        if self.page is not None:
+            return self.page
+        from playwright.sync_api import sync_playwright
+
+        engine = self.enter_context(sync_playwright())
+        launch = {"headless": not self.headed}
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+        if executable:
+            launch["executable_path"] = executable
+        if self.platform == "pdd":
+            options = {"viewport": {"width": 430, "height": 880}, "is_mobile": True, "has_touch": True}
+        else:
+            options = {"viewport": {"width": 1400, "height": 950}}
+        if self.profile_dir is not None:
+            profile = Path(self.profile_dir) / self.platform
+            profile.mkdir(parents=True, exist_ok=True)
+            context = engine.chromium.launch_persistent_context(str(profile), **launch, **options)
+        else:
+            browser = engine.chromium.launch(**launch)
+            self.callback(browser.close)
+            context = browser.new_context(**options)
+        self.callback(context.close)
+        self.page = context.pages[0] if context.pages else context.new_page()
+        return self.page
+
+
+def capture_search(platform, keyword, *, limit, evidence_dir, profile_dir=None, headed=False, session=None):
     if platform not in PLATFORMS or not isinstance(keyword, str) or not keyword.strip():
         raise ValueError("平台或搜索词无效")
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("每个平台的商品卡片数量必须在 1 到 100 之间")
     try:
-        from playwright.sync_api import Error, TimeoutError, sync_playwright
+        from playwright.sync_api import Error, TimeoutError
     except ImportError as exc:
         raise CollectionError("browser_missing", "请安装项目的采集依赖及 Chromium") from exc
     output = Path(evidence_dir) / platform / uuid4().hex
     output.mkdir(parents=True, exist_ok=False)
-    launch = {"headless": not headed}
-    executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
-    if executable:
-        launch["executable_path"] = executable
-    if platform == "pdd":
-        options = {"viewport": {"width": 430, "height": 880}, "is_mobile": True, "has_touch": True}
-    else:
-        options = {"viewport": {"width": 1400, "height": 950}}
     try:
-        with sync_playwright() as p:
-            if profile_dir is not None:
-                profile = Path(profile_dir) / platform
-                profile.mkdir(parents=True, exist_ok=True)
-                context = p.chromium.launch_persistent_context(str(profile), **launch, **options)
-            else:
-                browser = p.chromium.launch(**launch)
-                context = browser.new_context(**options)
-            try:
-                page = context.pages[0] if context.pages else context.new_page()
-                response = page.goto(PLATFORMS[platform].search(keyword.strip()), timeout=30000,
-                                     wait_until="domcontentloaded")
-                if response and response.status >= 400:
-                    code = "access_denied" if response.status in (401,403,429) else "http_error"
-                    raise CollectionError(code, f"搜索入口返回 HTTP {response.status}")
-                return _cards_on_page(page, platform, keyword, limit, output,
-                                      interactive=headed and profile_dir is not None)
-            finally:
-                context.close()
+        scope = nullcontext(session) if session is not None else PlatformSession(platform, profile_dir, headed)
+        with scope as active:
+            if active.platform != platform:
+                raise ValueError("浏览器会话与采集平台不一致")
+            page = active.get_page()
+            _open_search(page, PLATFORMS[platform].search(keyword.strip()))
+            return _cards_on_page(page, platform, keyword, limit, output, manual_wait=active.manual_wait,
+                                  interactive=active.headed and active.profile_dir is not None, require_search=True)
     except TimeoutError as exc:
         raise CollectionError("browser_timeout", "搜索页或卡片渲染超时") from exc
     except Error as exc:

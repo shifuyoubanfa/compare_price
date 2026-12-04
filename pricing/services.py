@@ -19,7 +19,7 @@ from .models import Listing, Mode, Observation, Variant
 
 __all__ = ["catalog_keywords", "ingest_observation", "fresh_offers", "current_listings"]
 
-CONDITIONAL = re.compile(r"起|券|补贴|会员|以旧换新|到手|拼单|拼团|分期|每期|预估|预售|定金|满减|限新|返现|[~～至]|\d\s*[-–—]\s*[¥￥]?\s*\d")
+CONDITIONAL = re.compile(r"起|券|补贴|国补|优惠后|PLUS|会员|以旧换新|到手|拼单|拼团|分期|每期|预估|预售|定金|满减|限新|返现|[~～至]|\d\s*[-–—]\s*[¥￥]?\s*\d", re.I)
 OTHER_GOODS = re.compile(r"二手|翻新|租赁|出租|准新|配件|保护壳|保护套|保护膜|键盘膜|贴膜|扩容机")
 PRICE_AMOUNT = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\d.,])")
 PRICE_PREFIX = re.compile(r"(?:展示价|标价|售价|价格|商品价|现价|单价|价格为|人民币|RMB|CNY|[¥￥元：:\s])+",
@@ -28,6 +28,10 @@ MAC_COLORS = {"天蓝色", "午夜色", "星光色", "银色", "深空黑色", "
 # The catalog uses Apple's marketed whole-inch size; cards often print the panel diagonal.
 PANEL_SIZES = {("air", "13.6"): "13", ("air", "15.3"): "15",
                ("pro", "14.2"): "14", ("pro", "16.2"): "16"}
+# In “16/24G” or “13/15寸” the first number shares the second number's unit.
+SHARED_UNIT_OPTIONS = re.compile(
+    r"(?<![ma\d.])\d+(?:\.\d+)?\s*[/、或~至–—-]\s*\d+(?:\.\d+)?\s*(?:[gt]b?(?![a-z])|英寸|吋|寸)"
+)
 
 
 def current_listings(mode):
@@ -76,6 +80,27 @@ def _visible_capacities(original):
     return values
 
 
+def _panel_size(series, diagonal):
+    return PANEL_SIZES.get((series, diagonal), diagonal) + "英寸"
+
+
+def _normalized_card_attrs(attrs, series):
+    # Match each complete extracted field. A bare number or a list of options is inconclusive.
+    values = {"chip": normalize(attrs["chip"])}
+    size = re.fullmatch(r"([1-9]\d?(?:\.\d+)?)\s*(?:英寸|吋|寸)",
+                        unicodedata.normalize("NFKC", attrs["size"]).strip())
+    if not size:
+        return None
+    values["size"] = _panel_size(series, size[1])
+    for key in ("memory", "storage"):
+        capacity = re.fullmatch(r"([1-9]\d*)\s*([gt])b?",
+                                unicodedata.normalize("NFKC", attrs[key]).strip().casefold())
+        if not capacity:
+            return None
+        values[key] = capacity[1] + capacity[2] + "b"
+    return values
+
+
 def _quote_variant(record):
     attrs = record.get("attrs")
     title = record.get("title")
@@ -91,7 +116,9 @@ def _quote_variant(record):
     if not isinstance(color, str) or not color.strip() or not isinstance(series, str):
         return None, "颜色或系列未知"
     visible = normalize(evidence)
-    if normalize(shop) in {"未知", "未知店铺", "unknown", "null"} or normalize(shop) not in visible or OTHER_GOODS.search(title):
+    shop_name = normalize(shop)
+    badges = {"apple授权经销商", "苹果授权经销商", "授权经销商", "官方授权", "品牌授权", "自营", "京东物流"}
+    if shop_name in badges | {"未知", "未知店铺", "unknown", "null"} or shop_name not in visible or OTHER_GOODS.search(title):
         return None, "可见内容不能确认店铺或整机"
     if record.get("price_kind") != "exact":
         return None, "价格有条件或未知"
@@ -104,7 +131,8 @@ def _quote_variant(record):
     if len(amounts) != 1 or Decimal(amounts[0].replace(",", "")) * 100 != price:
         return None, "标价与整数分不一致"
     amount_token = re.escape(normalize(amounts[0]))
-    qualified_amount = re.search(rf"(?:券后|会员价|补贴后|到手价|拼单价|定金|每期)[¥￥:]?{amount_token}|{amount_token}(?:元)?起", visible)
+    terms = r"(?:券后|会员价|plus(?:价|专享)?|国补后?|补贴后|优惠后|到手价|拼单价|定金|每期)"
+    qualified_amount = re.search(rf"{terms}[¥￥:]?{amount_token}|{amount_token}(?:元)?(?:起|{terms})", visible)
     if qualified_amount or PRICE_PREFIX.sub("", label.replace(amounts[0], "", 1)) or normalize(label) not in visible:
         return None, "原文未明确显示该单价"
     original = unicodedata.normalize("NFKC", evidence).casefold()
@@ -116,12 +144,16 @@ def _quote_variant(record):
     if reported_details and (not isinstance(reported_details, str) or not _details_supported(reported_details, evidence)):
         return None, "提取的硬件细节与可见原文有冲突"
     # Card evidence is deliberately independent of the scheduler's keyword.
-    values = {key: normalize(attrs[key]) for key in DIMS}
+    values = _normalized_card_attrs(attrs, series)
+    if values is None:
+        return None, "提取的尺寸或容量未标明唯一数值和单位"
+    if SHARED_UNIT_OPTIONS.search(original):
+        return None, "可见原文列出多个尺寸或容量"
     capacities = _visible_capacities(original)
     if capacities != {values["memory"], values["storage"]}:
         return None, "可见容量缺失或有多种组合"
     sizes = {
-        PANEL_SIZES.get((series, n), n) + "英寸"
+        _panel_size(series, n)
         for n in re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:英寸|吋|寸)", original)
     }
     if sizes != {values["size"]}:

@@ -1,7 +1,7 @@
 """Retail search entry points and allow-listed product links found on result cards."""
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 
 
 @dataclass(frozen=True)
@@ -12,7 +12,9 @@ class Marketplace:
     link_selectors: str
 
     def search(self, keyword: str) -> str:
-        return f"{self.search_url}?{urlencode({self.query_parameter: keyword})}"
+        # Taobao's search frontend preserves '+' as a literal character in its search box.
+        query = urlencode({self.query_parameter: keyword}, quote_via=quote)
+        return f"{self.search_url}?{query}"
 
 
 PLATFORMS = {

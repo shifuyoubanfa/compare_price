@@ -12,7 +12,9 @@
 python manage.py import_catalog data/starter_catalog.json
 ```
 
-需要联网更新时设置 ZHIPU_API_KEY。运行 `python manage.py discover_catalog --output var/discovery/catalog.json`。任务对 Apple 官方域名作有上限的搜索，调用模型组织成系列、具体配置和可复用关键词，并保存来源。文件中不包含凭据。使用 `python manage.py import_catalog var/discovery/catalog.json` 导入验过的目录。无需在每次搜索、每轮采集时重新生成目录。
+需要联网更新时设置 PRICE_AI_PROVIDER=bailian 和 DASHSCOPE_API_KEY。运行 `python manage.py discover_catalog --output var/discovery/catalog.json`。任务对 Apple 官方域名作有上限的搜索，目录从可核实的官方配置行整理出系列、具体配置和可复用关键词，并保存每条词的出处。文件中不包含凭据。使用 `python manage.py import_catalog var/discovery/catalog.json` 导入验过的目录。无需在每次搜索、每轮采集时重新生成目录。
+
+百炼默认使用北京地域，文本和视觉均为 qwen3.8-flash。可在自己的运行环境通过 DASHSCOPE_REGION、DASHSCOPE_WORKSPACE_ID、DASHSCOPE_TEXT_MODEL、DASHSCOPE_VISION_MODEL 指定已开通的地域、业务空间和模型。截图识别成功与联网搜索成功分别记录。若使用智谱，可选择 PRICE_AI_PROVIDER=zhipu 并设置 ZHIPU_API_KEY。
 
 ## 采集与刷新
 
@@ -37,7 +39,7 @@ python manage.py makemigrations --check --dry-run
 python manage.py test
 ```
 
-先以固定测试数据验证来源限制、模型结果解析、歧义处理、幂等与报价变更，再做外部验证。没有 ZHIPU_API_KEY 时，演示网页及离线测试可以运行。遇到 API 认证问题、站点要求登录、空列表或页面结构变动，应检查对应任务报告与证据。跨平台返回的 HTTP 成功状态本身不能证明商品卡、规格或售价有效。
+先以固定测试数据验证来源限制、模型结果解析、歧义处理、幂等与报价变更，再做外部验证。没有模型密钥时，演示网页及离线测试可以运行。遇到 API 认证问题、站点要求登录、空列表或页面结构变动，应检查对应任务报告与证据。跨平台返回的 HTTP 成功状态本身不能证明商品卡、规格或售价有效。
 
 ### 可复用的采集命令
 
@@ -48,7 +50,7 @@ export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/Applications/Google Chrome.app/Cont
 python manage.py collect_prices --capture-only --keyword 'MacBook Air M4 13英寸 16GB 512GB' --limit 10
 ```
 
-如需普通登录会话，给命令添加 `--headed --profile-dir var/profiles`。首次在弹出的本机浏览器内完成平台登录，会话按平台分目录保存。每次任务的 `var/runs/<任务号>/manifest.json` 有各平台结果和截图清单；配置密钥后可运行 `python manage.py collect_prices --from-run var/runs/<任务号>`。相同任务内已经成功识别的图片按模型名和图像内容缓存。实采观测使用原始截图时间。任务包含失败会返回非零状态码，已完成的平台结果保留。目录更新默认发两次 search_std（Apple 中国、Apple 支持），再做一次模型整理；`--per-search` 和 `--max-variants` 控制上限。默认只写可检查的候选文件，`--apply` 同时导入可核对原文的候选。目录覆盖程度取决于检索返回的官方资料。
+默认采集在后台运行，遇到登录、验证或明确限流会停止该平台本批的后续查询。当前网页用户只查询数据库，搜索及选择配置均无需登录电商平台。维护人员需要手动处理平台会话时，给命令添加 `--headed --profile-dir var/profiles`。首次在弹出的本机浏览器内完成平台登录。同一平台的多条关键词共用一个浏览器会话。本批对每个平台至多等待一次人工验证，再次受限时跳过余下关键词。会话按平台分目录保存，可通过 PRICE_MANUAL_WAIT_SECONDS 调整这一次等待的时长。每次任务的 `var/runs/<任务号>/manifest.json` 有各平台结果和截图清单；配置密钥后可运行 `python manage.py collect_prices --from-run var/runs/<任务号>`。相同任务内已经成功识别的图片按服务商、模型和图像内容缓存。实采观测使用原始截图时间。任务包含失败会返回非零状态码，已完成的平台结果保留。百炼每轮目录更新发一次 turbo 联网搜索，读取命中的 Apple 官方资料并补充 Apple 对比和选购页面。搜索无来源或暂时不可用时，目录会记录原因和直接读取的官方来源。`--per-search` 和 `--max-variants` 控制上限。默认只写可检查的候选文件，`--apply` 同时导入可核对原文的候选。目录覆盖程度取决于检索返回的官方资料。
 
 在 SQLite 本机模式直接运行即可。连接 PostgreSQL 需额外执行 `python -m pip install -r requirements-postgres.txt`。可用 `PRICE_VAR_DIR` 指定本地运行目录。切勿将登录会话、环境文件、真实截图或任务报告添加到 Git。
 
@@ -61,8 +63,16 @@ python manage.py collect_prices --keyword-plan var/discovery/catalog.json --limi
 
 尚未被收录为标准 SKU 的搜索结果保留观测，进入待复核。不同配置不能因为共用搜索词而合并。
 
-## 本次本机验证
+## 2026 年 12 月 4 日实测
 
-2026 年 12 月 4 日，使用本机 Chromium、无平台会话和关键词「MacBook Air M4 13英寸 16GB 512GB」访问了三个真实站内搜索入口。京东触发平台验证；淘宝桌面页面虽然返回 HTTP 200，实际可见的是登录弹窗；拼多多移动页面要求登录。本次三站真实可发布报价数均为零。报告按实际原因记录；这些状态不能推断手动登录后的结果。智谱实账号未配置，本次 GLM 请求契约和异常处理用受控 API 响应测试。
+| 环节 | 输入与实测结果 |
+| --- | --- |
+| 目录 | 百炼 qwen3.8-flash 的一次 turbo 搜索返回可读取的 Apple 官方来源。结合 Apple 对比页和购买页，识别出 Neo、Air、Pro，导入 36 个有完整配置依据的 Air/Pro SKU。36 条检索词中，35 条含完整配置，另有 1 条 Neo 芯片词。 |
+| 淘宝 | 一次搜索页采集取得十张真实卡，百炼识别后全部进入复核。页面将当次请求的空格显示为加号，因此这十张适合核验读图，不能据此计算严格匹配原始关键词的命中率。修复入口编码后，搜索「MacBook Air 15 英寸 M5 16GB 512GB 星光色」，核对可见输入框并截取前十张，其中九张有唯一商品 ID。百炼识别后十条全部留待复核。例如某张卡显示 7650 元，但标题同时列出 13/15 英寸、24g/32g，无法归入所搜 SKU。 |
+| 京东 | 京东搜索显示“访问频繁导致无法搜索”，可见商品卡为零。另从京东官方产品频道采集四张 MacBook 卡验证读图，分别是两张起售价、一张会员条件价和一张无价格卡。四条均进入复核。此批来源单独标记为 official_channel。 |
+| 拼多多 | 移动端关键词搜索要求登录，本次匿名采集返回 login_required。 |
+| 购买流程 | 在隔离数据库用真实浏览器截取三张受控卡，真实调用百炼。两家同配置标价为 6199 元和 6599 元，5999 元起进入复核。真实 Django API 与浏览器页面排对最低价，两次购买确认均指向所选卡的商品地址。浏览器在本机截获测试外链，未访问模拟商品或下单。 |
 
-离线验证覆盖浏览器列表实际截图、图片输入、目录生成、同规格匹配、报价更新、失败恢复、API 和网页跳转。已在 1280×820 与 390×844 两种视口验证演示购买流程。首次启动不会把这些验证数据当成真实店铺报价。
+真实批次的 manifest.json、report.json、截图及逐图识别缓存保存在本机 var/runs/。受控批次与数据库单独保存在 var/verification/controlled-qa/。核对浏览器流程时也覆盖了 1280×820 和 390×844 两种视口。
+
+用 36 条词、三个平台和前十名跑满一轮，采样上限是 1080 张卡。小规模试跑可以只选两条精确词，先比较可见卡片数、去重后商品数、可确认 SKU 数、无条件可发布报价数，并标记能否找到同配置的两家不同店铺。结果不足的样本保留截图及原因。使用 `--max-new-images 10` 一次最多识别十张未缓存的不同截图，可用 `--from-run` 接续。设置为 0 可只回放缓存。

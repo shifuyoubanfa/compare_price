@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
@@ -6,6 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 from collection.artifacts import read_json
 from collection.pipeline import capture_batch, process_batch
 from collection.platforms import PLATFORMS
+from collection.providers import ProviderError, load_provider
 from collection.vision import VisionError
 from pricing.services import catalog_keywords
 
@@ -18,15 +18,23 @@ class Command(BaseCommand):
         parser.add_argument("--keyword", action="append", help="可重复，默认来自 live 标准目录")
         parser.add_argument("--keyword-plan", type=Path, help="读取 discover_catalog 生成文件中的 search_keywords")
         parser.add_argument("--limit", type=int, default=10)
+        parser.add_argument("--max-new-images", type=int,
+                            help="本轮最多识别多少张不同的新截图。默认不限，0 仅复用缓存，推迟的截图可下次重放")
         parser.add_argument("--headed", action="store_true", help="可视浏览器")
         parser.add_argument("--profile-dir", type=Path, help="各平台独立的本机浏览器会话根目录")
         parser.add_argument("--capture-only", action="store_true", help="仅取证，无需模型密钥")
         parser.add_argument("--from-run", type=Path, help="复用已有任务目录的截图与成功提取，无须重新访问店铺")
 
     def handle(self, *args, **o):
-        key = os.environ.get("ZHIPU_API_KEY", "").strip()
-        if not o["capture_only"] and not key:
-            raise CommandError("识别需要 ZHIPU_API_KEY；仅测试浏览器可加 --capture-only")
+        max_new_images = o["max_new_images"]
+        if max_new_images is not None and max_new_images < 0:
+            raise CommandError("--max-new-images 应为非负整数")
+        provider = None
+        if not o["capture_only"]:
+            try:
+                provider = load_provider(require_key=max_new_images != 0)
+            except ProviderError as exc:
+                raise CommandError(f"{exc}。仅采集截图可加 --capture-only") from None
         if not 1 <= o["limit"] <= 100:
             raise CommandError("--limit 应为 1 到 100")
         run = o["from_run"]
@@ -53,7 +61,8 @@ class Command(BaseCommand):
         self.stdout.write(f"任务目录：{run}")
         try:
             tasks = read_json(run / "manifest.json")["tasks"]
-            report = {} if o["capture_only"] else process_batch(run, key, progress=self.stdout.write)
+            report = {} if o["capture_only"] else process_batch(
+                run, provider=provider, max_new_images=max_new_images, progress=self.stdout.write)
         except (VisionError, OSError, ValueError, KeyError) as exc:
             raise CommandError(f"处理任务失败：{exc}") from exc
         failed = sum(t["status"] not in {"ok", "no_results"} for t in tasks)

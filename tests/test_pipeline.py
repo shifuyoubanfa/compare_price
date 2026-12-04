@@ -12,10 +12,11 @@ import zlib
 
 from django.conf import settings
 from django.core.management import call_command, CommandError
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from collection.browser import CapturedCard, CollectionError
+from collection.pipeline import capture_batch
 from pricing.models import Listing, Mode, Observation
 
 
@@ -174,3 +175,120 @@ class CollectionPipelineTests(TestCase):
             self.assertEqual(len(demo),3)
             self.assertTrue(all("甲店" != o["shop"] for o in demo))
             self.assertEqual(self.destination(demo[0]).json()["kind"], "demo")
+
+    def test_capped_run_processes_later_cache_hits_and_replays_only_deferred_images(self):
+        def capture_with_duplicate(*args, **kwargs):
+            cards = self.capture(*args, **kwargs)
+            cards[2].screenshot_path.write_bytes(cards[0].screenshot_path.read_bytes())
+            return cards
+
+        self.capture_mock.side_effect = capture_with_duplicate
+        self.collect("--platform", "jd", "--keyword", "limited", "--limit", "3", "--max-new-images", "1")
+        run = self.only_run()
+        manifest = (run / "manifest.json").read_bytes()
+
+        def usage():
+            return json.loads((run / "report.json").read_text())["vision_usage"]
+
+        self.assertEqual(self.bodies, [png(1)])
+        self.assertEqual(usage(), {"max_new_images": 1, "sent_images": 1, "cache_hits": 1, "deferred_images": 1})
+        self.assertEqual(Observation.objects.count(), 2)
+        self.assertFalse(Listing.objects.filter(listing_id="502").exists())
+        self.assertEqual(json.loads((run / "report.json").read_text())["counts"]["deferred"], 1)
+
+        with mock.patch.dict(os.environ, {"PRICE_AI_PROVIDER": "zhipu", "ZHIPU_API_KEY": ""}):
+            self.collect("--from-run", str(run), "--max-new-images", "0")
+        self.assertEqual(usage(), {"max_new_images": 0, "sent_images": 0, "cache_hits": 2, "deferred_images": 1})
+        self.assertEqual(self.bodies, [png(1)])
+        self.collect("--from-run", str(run), "--max-new-images", "1")
+        self.assertEqual(usage(), {"max_new_images": 1, "sent_images": 1, "cache_hits": 2, "deferred_images": 0})
+        self.assertEqual(self.bodies, [png(1), png(2)])
+        self.assertEqual(Observation.objects.count(), 3)
+        self.assertEqual((run / "manifest.json").read_bytes(), manifest)
+        self.capture_mock.assert_called_once()
+
+    def test_capped_run_counts_unique_images_separately_from_http_retries_and_deferred_cards(self):
+        self.collect("--platform", "jd", "--keyword", "retry", "--limit", "3", "--capture-only")
+        run = self.only_run()
+        cards = json.loads((run / "manifest.json").read_text())["tasks"][0]["cards"]
+        (run / cards[2]["screenshot_path"]).write_bytes(png(2))
+
+        def limited_once(request, *, timeout):
+            if self.http.call_count == 1:
+                raise HTTPError(request.full_url, 429, "limited", {}, None)
+            return self.send_image(request, timeout=timeout)
+
+        self.http.side_effect = limited_once
+        with mock.patch("collection.vision.time.sleep"):
+            self.collect("--from-run", str(run), "--max-new-images", "1")
+        result = json.loads((run / "report.json").read_text())
+        self.assertEqual(self.http.call_count, 2)
+        self.assertEqual(result["vision_usage"], {
+            "max_new_images": 1, "sent_images": 1, "cache_hits": 0, "deferred_images": 1,
+        })
+        self.assertEqual(result["counts"], {"published": 1, "deferred": 2})
+        self.assertEqual(Observation.objects.count(), 1)
+        self.assertEqual(Listing.objects.count(), 1)
+
+    def test_negative_image_cap_rejected_before_capture(self):
+        with self.assertRaisesRegex(CommandError, "--max-new-images"):
+            self.collect("--platform", "jd", "--keyword", "invalid", "--max-new-images", "-1")
+        self.capture_mock.assert_not_called()
+        self.http.assert_not_called()
+
+
+class BrowserSessionTests(SimpleTestCase):
+    def capture_with_gates(self, *, headed, platforms, signals):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        contexts = []
+        pages = []
+        for platform in platforms:
+            page = mock.Mock()
+            def navigate(url, *, timeout, wait_until, page=page):
+                page.url = url
+            page.goto.side_effect = navigate
+            link = "https://item.jd.com/1.html" if platform == "jd" else "https://item.taobao.com/item.htm?id=1"
+            page.evaluate.return_value = [{"index": 0, "links": [link], "text": "fixture"}]
+            page.locator.return_value.evaluate.return_value = [link]
+            def screenshot(*, path, **unused):
+                Path(path).write_bytes(png(1))
+            page.locator.return_value.screenshot.side_effect = screenshot
+            contexts.append(mock.Mock(pages=[page]))
+            pages.append(page)
+        with override_settings(VAR_DIR=root), mock.patch("playwright.sync_api.sync_playwright") as start, \
+                mock.patch("collection.browser._page_signal", side_effect=signals), \
+                mock.patch("builtins.print") as notice:
+            chromium = start.return_value.__enter__.return_value.chromium
+            launch = chromium.launch_persistent_context
+            launch.side_effect = contexts
+            run = capture_batch(platforms, ["first", "second", "third"], 1, headed=headed,
+                                profile_dir=root / "profiles", progress=lambda message: None)
+            tasks = json.loads((run / "manifest.json").read_text())["tasks"]
+            self.assertEqual(start.call_count, len(platforms))
+            self.assertEqual(launch.call_count, len(platforms))
+            for context, platform, call in zip(contexts, platforms, launch.call_args_list):
+                self.assertEqual(call.args, (str(root / "profiles" / platform),))
+                self.assertEqual(call.kwargs["headless"], not headed)
+                context.close.assert_called_once()
+            for task in tasks:
+                for card in task["cards"]:
+                    self.assertTrue((run / card["screenshot_path"]).is_file())
+            return tasks, pages, notice.call_count
+
+    def test_one_manual_wait_and_one_context_per_platform_across_keywords(self):
+        signals = ["login_required", None, "verification_required"] * 2
+        tasks, pages, notices = self.capture_with_gates(headed=True, platforms=["jd", "taobao"], signals=signals)
+        self.assertEqual([t["status"] for t in tasks], ["ok", "verification_required", "skipped"] * 2)
+        self.assertEqual(notices, 2)
+        for page in pages:
+            self.assertEqual(page.goto.call_count, 2)
+            page.wait_for_timeout.assert_called_once_with(750)
+
+    def test_headless_gate_skips_remaining_keywords_without_manual_wait(self):
+        tasks, pages, notices = self.capture_with_gates(headed=False, platforms=["jd"], signals=["login_required"])
+        self.assertEqual([t["status"] for t in tasks], ["login_required", "skipped", "skipped"])
+        self.assertEqual(notices, 0)
+        pages[0].goto.assert_called_once()
+        pages[0].wait_for_timeout.assert_not_called()

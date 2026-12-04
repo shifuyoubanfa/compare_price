@@ -1,13 +1,14 @@
 import json
 import os
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, SkipTest, mock
 from urllib.error import HTTPError
 
-from collection.browser import CollectionError, _cards_on_page, _page_signal
-from collection.platforms import parse_listing_url
+from collection.browser import CollectionError, _cards_on_page, _matches_search, _page_signal
+from collection.platforms import PLATFORMS, parse_listing_url
 from collection.vision import VisionError, extract_card, parse_output
 
 
@@ -22,6 +23,40 @@ def model_fields(**overrides):
 
 
 class DestinationTests(TestCase):
+    def test_pdd_document_redirect_during_card_lookup_rechecks_login_without_opening_a_window(self):
+        try:
+            from playwright.sync_api import Error
+        except ImportError:
+            self.skipTest("optional collector dependency unavailable")
+        page = mock.Mock(url=PLATFORMS["pdd"].search("MacBook Air"))
+        page.evaluate.side_effect = Error("Execution context was destroyed, most likely because of a navigation.")
+        with mock.patch("collection.browser._page_signal", side_effect=[None, "login_required"]), \
+                self.assertRaises(CollectionError) as caught:
+            _cards_on_page(page, "pdd", "MacBook Air", 10, Path("."), require_search=True)
+        self.assertEqual(caught.exception.code, "login_required")
+        page.goto.assert_not_called()
+        page.locator.assert_not_called()
+
+    def test_taobao_search_encodes_spaces_for_the_visible_search_box(self):
+        spec = PLATFORMS["taobao"]
+        keyword = "MacBook Air M5 + 16GB"
+        url = spec.search(keyword)
+        self.assertEqual(url, "https://s.taobao.com/search?q=MacBook%20Air%20M5%20%2B%2016GB")
+        self.assertTrue(_matches_search(url, spec, keyword))
+        self.assertFalse(_matches_search(url.replace("%20", "%2B"), spec, keyword))
+
+    def test_search_requires_one_matching_keyword_on_the_platform_search_path(self):
+        for platform in ("jd", "taobao", "pdd"):
+            spec = PLATFORMS[platform]
+            query = "MacBook 天蓝色 +"
+            original = spec.search(query)
+            with self.subTest(platform=platform):
+                self.assertTrue(_matches_search(original + "&tracking=1", spec, query))
+                self.assertFalse(_matches_search(spec.search("iPhone"), spec, query))
+                self.assertFalse(_matches_search(original + "&" + spec.query_parameter + "=other", spec, query))
+                self.assertFalse(_matches_search(original.replace("https://", "https://unrelated."), spec, query))
+                self.assertFalse(_matches_search(original.replace(spec.search_url, spec.search_url + "/home"), spec, query))
+
     def test_direct_hosts_only_with_product_numbers(self):
         samples = [
             ("jd", "https://item.jd.com/102.html?tracking=x", ("102","https://item.jd.com/102.html")),
@@ -60,6 +95,10 @@ class VisionTests(TestCase):
                 self.assertEqual(parse_output(json.dumps(model_fields(price_text=text)))["price_kind"],kind)
 
     def test_unknown_or_conflicting_configuration_never_filled_from_search(self):
+        blank_price = model_fields(price_text=None, price_kind=None, price_fen=None)
+        self.assertEqual(parse_output(json.dumps(blank_price))["price_kind"], "unknown")
+        plus_price = model_fields(price_text="PLUS专享 ¥7099")
+        self.assertEqual(parse_output(json.dumps(plus_price))["price_kind"], "conditional")
         fields = model_fields(attrs={"size":None,"chip":None,"memory":None,"storage":None},ambiguous=True,
                               price_text="6299起",price_kind="from")
         output = parse_output(json.dumps(fields))
@@ -182,3 +221,51 @@ class CardCaptureTests(TestCase):
              mock.patch("collection.browser.sys.stderr"):
             card = _cards_on_page(self.page, "jd", "sample", 1, self.folder, interactive=True)[0]
         self.assertEqual(card.listing_id, "20")
+
+    def _return_from_login(self, *, correct_keyword):
+        spec = replace(PLATFORMS["jd"], search_url="https://search.market.test/Search")
+        override = mock.patch.dict(PLATFORMS, {"jd": spec})
+        override.start()
+        self.addCleanup(override.stop)
+        self.page.context.set_offline(True)
+        target = spec.search("MacBook Air")
+        restored_url = target if correct_keyword else spec.search("iPhone")
+        home = "https://www.market.test/"
+        recommendation = '<li class="gl-item" style="height:90px"><a href="https://item.jd.com/99.html">推荐商品 99 元</a></li>'
+        submitted = []
+        def route_request(route):
+            url = route.request.url
+            if url == target:
+                submitted.append(url)
+                if len(submitted) == 1:
+                    html = f'<p>登录后才能搜索</p><script>setTimeout(()=>location.replace("{home}"), 200)</script>'
+                elif restored_url == target:
+                    html = '<li class="gl-item" style="height:90px"><a href="https://item.jd.com/20.html">MacBook Air 6999 元</a></li>'
+                else:
+                    html = f'<script>history.replaceState(null, "", "{restored_url}")</script>' + recommendation
+            elif url == home:
+                html = recommendation
+            else:
+                route.abort()
+                return
+            route.fulfill(status=200, content_type="text/html", body=html)
+        self.page.route("**/*", route_request)
+        self.page.goto(target)
+        return target, submitted
+
+    def test_login_homepage_restores_search_and_captures_only_its_cards(self):
+        target, submitted = self._return_from_login(correct_keyword=True)
+        with mock.patch("collection.browser.sys.stderr"):
+            cards = _cards_on_page(self.page, "jd", "MacBook Air", 1, self.folder,
+                                   require_search=True, interactive=True, wait_seconds=1)
+        self.assertEqual([card.listing_id for card in cards], ["20"])
+        self.assertEqual(submitted, [target, target])
+
+    def test_return_to_another_keyword_after_restore_is_an_error(self):
+        target, submitted = self._return_from_login(correct_keyword=False)
+        with mock.patch("collection.browser.sys.stderr"), self.assertRaises(CollectionError) as caught:
+            _cards_on_page(self.page, "jd", "MacBook Air", 1, self.folder,
+                           require_search=True, interactive=True, wait_seconds=1)
+        self.assertEqual(caught.exception.code, "search_context_mismatch")
+        self.assertEqual(submitted, [target, target])
+        self.assertFalse(list(self.folder.glob("*.png")))

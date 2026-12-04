@@ -92,6 +92,8 @@ class PricingTests(TestCase):
 
     def test_weak_or_unsafe_evidence_cannot_publish(self):
         examples = [
+            {"shop": "Apple 授权经销商", "evidence_text": self.card["evidence_text"].replace("甲店", "Apple 授权经销商")},
+            {"evidence_text": self.card["evidence_text"] + " 国补后"},
             {"price_kind":"from"}, {"price_text":"¥6,299起"}, {"price_text":"券后¥6,299"},
             {"price_fen":629901}, {"price_fen":True}, {"shop":""}, {"available":False},
             {"evidence_text":self.card["evidence_text"].replace("8 核图形处理器","")},
@@ -165,6 +167,43 @@ class PricingTests(TestCase):
     def test_explicit_retail_unit_abbreviations_and_panel_diagonal(self):
         visible = self.card["evidence_text"].replace("16GB 256GB", "16+256G").replace("13 英寸", "13.6英寸")
         self.assertEqual(self.ingest(dict(self.card, evidence_text=visible)), "published")
+
+    def test_extracted_retail_spelling_maps_to_catalog_with_independent_evidence(self):
+        cases = [
+            ("13寸", "16G", "512G", "13.6英寸 16GB 512GB", "8", "air13-m5-16-512"),
+            ("13.6英寸", "24G", "1T", "13英寸 24G+1TB", "10", "air13-m5-24-1t"),
+        ]
+        for index, (size, memory, storage, visible, gpu, variant) in enumerate(cases):
+            with self.subTest(visible=visible):
+                title = "MacBook Air M5 " + visible
+                details = f"10 核中央处理器 · {gpu} 核图形处理器"
+                attrs = dict(size=size, chip="M5", memory=memory, storage=storage)
+                evidence = f"甲店 {title} 天蓝色 {details} ¥6,299"
+                card = dict(self.card, title=title, attrs=attrs, details=details, evidence_text=evidence)
+                when = self.t + timedelta(seconds=index)
+                self.assertEqual(self.ingest(card, stamp=when), "published")
+                self.assertEqual(Listing.objects.get().variant.key, variant)
+                self.assertEqual(Observation.objects.get(observed_at=when).record["attrs"], attrs)
+
+    def test_abbreviated_extraction_cannot_complete_or_override_the_visible_card(self):
+        attrs = dict(size="13寸", chip="M4", memory="16G", storage="256G")
+        original = self.card["evidence_text"]
+        examples = [
+            (attrs, original.replace("16GB 256GB", "16G")),
+            (attrs, original.replace("256GB", "512G")),
+            (attrs, original.replace("16GB", "16G / 24G")),
+            (attrs, original.replace("16GB", "24/16G")),
+            (attrs, original.replace("13 英寸", "15/13寸")),
+            (attrs, original.replace("13 英寸", "13.8寸")),
+            (dict(attrs, storage="256"), original),
+            (dict(attrs, storage="256G/512G"), original),
+            (dict(attrs, size="13/15寸"), original),
+        ]
+        for index, (reported, visible) in enumerate(examples):
+            with self.subTest(attrs=reported, evidence=visible):
+                card = dict(self.card, attrs=reported, evidence_text=visible, keyword="MacBook Air M4 13寸 16G 256G")
+                self.assertEqual(self.ingest(card, path=f"unsupported-{index}.png"), "review")
+        self.assertEqual(self.offers(), [])
 
     def test_same_hardware_from_discovery_keeps_original_id_and_offers(self):
         self.ingest()
